@@ -151,6 +151,39 @@ public class AuditLogServiceTests : IAsyncLifetime {
     }
 
     [Fact]
+    public async Task GetPageAsync_ShouldFilterByUser() {
+        var own = CreateEntry(0);
+        var other = CreateEntry(1);
+        other.UserId = "2";
+        other.UserName = "Másik Felhasználó";
+        await _service.AppendAsync(own);
+        await _service.AppendAsync(other);
+
+        var result = await _service.GetPageAsync(null, null, null, null, 1, 100, default, "2");
+
+        Assert.Equal(other.EventId, Assert.Single(result.Items).EventId);
+    }
+
+    [Fact]
+    public async Task GetUsersAsync_ShouldReturnDistinctUsersFromLog() {
+        var first = CreateEntry(0);
+        var second = CreateEntry(1);
+        var other = CreateEntry(2);
+        other.UserId = "2";
+        other.UserName = "Másik Felhasználó";
+        var anonymous = CreateEntry(3);
+        anonymous.UserId = null;
+        await _service.AppendAsync(first);
+        await _service.AppendAsync(second);
+        await _service.AppendAsync(other);
+        await _service.AppendAsync(anonymous);
+
+        var users = await _service.GetUsersAsync();
+
+        Assert.Equal(new[] { "2", "1" }, users.Select(user => user.UserId));
+    }
+
+    [Fact]
     public async Task GetPageAsync_ShouldFilterByMethod_IgnoringCaseAndWhitespace() {
         await _service.AppendAsync(CreateEntry(0, "GET"));
         await _service.AppendAsync(CreateEntry(1, "POST"));

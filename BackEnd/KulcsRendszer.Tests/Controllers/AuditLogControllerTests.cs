@@ -93,7 +93,8 @@ public class AuditLogControllerTests {
             int? statusCode,
             int page,
             int pageSize,
-            CancellationToken cancellationToken = default) {
+            CancellationToken cancellationToken = default,
+            string? userId = null) {
             Calls++;
             LastQuery = (fromUtc, toUtcExclusive, method, statusCode, page, pageSize);
             return Task.FromResult(new AuditLogPage {
@@ -101,5 +102,9 @@ public class AuditLogControllerTests {
                 PageSize = pageSize
             });
         }
+
+        public Task<IReadOnlyList<AuditLogUser>> GetUsersAsync(
+            CancellationToken cancellationToken = default) =>
+            Task.FromResult<IReadOnlyList<AuditLogUser>>(Array.Empty<AuditLogUser>());
     }
 }
