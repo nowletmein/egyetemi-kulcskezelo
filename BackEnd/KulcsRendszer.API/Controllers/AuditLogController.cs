@@ -22,7 +22,8 @@ namespace KulcsRendszer.API.Controllers {
             [FromQuery] int? statusCode,
             [FromQuery] int page = 1,
             [FromQuery] int pageSize = 50,
-            CancellationToken cancellationToken = default) {
+            CancellationToken cancellationToken = default,
+            [FromQuery] string? userId = null) {
             if (page < 1 || pageSize < 1 || pageSize > 100) {
                 return BadRequest(new {
                     message = "A page legalább 1, a pageSize 1 és 100 közötti lehet."
@@ -52,9 +53,18 @@ namespace KulcsRendszer.API.Controllers {
                 statusCode,
                 page,
                 pageSize,
-                cancellationToken);
+                cancellationToken,
+                userId);
 
             return Ok(result);
+        }
+
+        [HttpGet("users")]
+        [ProducesResponseType(typeof(IReadOnlyList<AuditLogUser>), StatusCodes.Status200OK)]
+        public async Task<ActionResult<IReadOnlyList<AuditLogUser>>> GetAuditLogUsers(
+            CancellationToken cancellationToken = default) {
+            var users = await _auditLogService.GetUsersAsync(cancellationToken);
+            return Ok(users);
         }
     }
 }

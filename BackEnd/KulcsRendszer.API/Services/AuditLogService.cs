@@ -17,6 +17,11 @@ namespace KulcsRendszer.API.Services {
         public long DurationMilliseconds { get; set; }
     }
 
+    public class AuditLogUser {
+        public string UserId { get; set; } = "";
+        public string? UserName { get; set; }
+    }
+
     public class AuditLogPage {
         public IReadOnlyList<AuditLogEntry> Items { get; set; } = Array.Empty<AuditLogEntry>();
         public int TotalCount { get; set; }
@@ -36,6 +41,10 @@ namespace KulcsRendszer.API.Services {
             int? statusCode,
             int page,
             int pageSize,
+            CancellationToken cancellationToken = default,
+            string? userId = null);
+
+        Task<IReadOnlyList<AuditLogUser>> GetUsersAsync(
             CancellationToken cancellationToken = default);
     }
 
@@ -94,22 +103,9 @@ namespace KulcsRendszer.API.Services {
             int? statusCode,
             int page,
             int pageSize,
-            CancellationToken cancellationToken = default) {
-            var lines = new List<string>();
-            await _fileLock.WaitAsync(cancellationToken);
-            try {
-                if (File.Exists(_filePath)) {
-                    using var reader = new StreamReader(_filePath, Encoding.UTF8);
-                    while (await reader.ReadLineAsync(cancellationToken) is { } line) {
-                        if (!string.IsNullOrWhiteSpace(line)) {
-                            lines.Add(line);
-                        }
-                    }
-                }
-            }
-            finally {
-                _fileLock.Release();
-            }
+            CancellationToken cancellationToken = default,
+            string? userId = null) {
+            var lines = await ReadLinesAsync(cancellationToken);
 
             var matchingEntries = new ConcurrentBag<AuditLogEntry>();
             await Parallel.ForEachAsync(
@@ -137,7 +133,9 @@ namespace KulcsRendszer.API.Services {
                              method.Trim(),
                              StringComparison.OrdinalIgnoreCase)) &&
                         (!statusCode.HasValue ||
-                         entry.StatusCode == statusCode.Value)) {
+                         entry.StatusCode == statusCode.Value) &&
+                        (string.IsNullOrWhiteSpace(userId) ||
+                         entry.UserId == userId.Trim())) {
                         matchingEntries.Add(entry);
                     }
 
@@ -158,6 +156,45 @@ namespace KulcsRendszer.API.Services {
                 Page = page,
                 PageSize = pageSize
             };
+        }
+
+        public async Task<IReadOnlyList<AuditLogUser>> GetUsersAsync(
+            CancellationToken cancellationToken = default) {
+            var lines = await ReadLinesAsync(cancellationToken);
+
+            return lines
+                .Select(line => JsonSerializer.Deserialize<AuditLogEntry>(line, JsonOptions))
+                .Where(entry => !string.IsNullOrWhiteSpace(entry?.UserId))
+                .GroupBy(entry => entry!.UserId!)
+                .Select(group => new AuditLogUser {
+                    UserId = group.Key,
+                    UserName = group
+                        .OrderByDescending(entry => entry!.OccurredAtUtc)
+                        .First()!.UserName
+                })
+                .OrderBy(user => user.UserName ?? user.UserId)
+                .ToArray();
+        }
+
+        private async Task<List<string>> ReadLinesAsync(
+            CancellationToken cancellationToken) {
+            var lines = new List<string>();
+            await _fileLock.WaitAsync(cancellationToken);
+            try {
+                if (File.Exists(_filePath)) {
+                    using var reader = new StreamReader(_filePath, Encoding.UTF8);
+                    while (await reader.ReadLineAsync(cancellationToken) is { } line) {
+                        if (!string.IsNullOrWhiteSpace(line)) {
+                            lines.Add(line);
+                        }
+                    }
+                }
+            }
+            finally {
+                _fileLock.Release();
+            }
+
+            return lines;
         }
 
         private async Task ProcessWriteQueueAsync() {
