@@ -2139,6 +2139,18 @@
   background: var(--surface-raised);
 }
 
+.director-report-pickers {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.director-compare {
+  color: var(--text-h);
+  font-size: 12px;
+  font-weight: 600;
+}
+
 .audit-log-table-wrap {
   overflow-x: auto;
   border: 1px solid var(--border);
