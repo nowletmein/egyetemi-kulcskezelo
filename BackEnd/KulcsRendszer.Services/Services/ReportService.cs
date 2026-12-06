@@ -1,10 +1,13 @@
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using KulcsRendszer.DataContext.Context;
 using KulcsRendszer.DataContext.Dtos;
+using KulcsRendszer.DataContext.Entities;
 using KulcsRendszer.DataContext.Enums;
+using KulcsRendszer.Services.Exceptions;
 using Microsoft.EntityFrameworkCore;
 
 namespace KulcsRendszer.Services.Services {
@@ -18,6 +21,11 @@ namespace KulcsRendszer.Services.Services {
             DateTime from,
             DateTime to,
             string groupBy,
+            CancellationToken cancellationToken,
+            string? roomId = null,
+            int? keyId = null);
+
+        Task<IReadOnlyList<ReportKeyOptionDto>> GetKeyOptionsAsync(
             CancellationToken cancellationToken);
     }
 
@@ -93,7 +101,9 @@ namespace KulcsRendszer.Services.Services {
             DateTime from,
             DateTime to,
             string groupBy,
-            CancellationToken cancellationToken) {
+            CancellationToken cancellationToken,
+            string? roomId = null,
+            int? keyId = null) {
             ValidatePeriod(from, to);
 
             int periodDays = groupBy switch {
@@ -102,15 +112,31 @@ namespace KulcsRendszer.Services.Services {
                 _ => throw new ArgumentException("Grouping must be 'day' or 'week'."),
             };
 
-            var bookings = await _context.Bookings
+            var roomIds = await GetFilteredRoomIdsAsync(roomId, keyId, cancellationToken);
+
+            var bookingQuery = _context.Bookings
                 .AsNoTracking()
-                .Where(booking => booking.StartTime >= from && booking.StartTime < to)
+                .Where(booking => booking.StartTime >= from && booking.StartTime < to);
+            if (roomIds != null) {
+                bookingQuery = bookingQuery.Where(booking => roomIds.Contains(booking.RoomId));
+            }
+            var bookings = await bookingQuery
                 .Select(booking => new { booking.StartTime, booking.Status })
                 .ToListAsync(cancellationToken);
 
-            var keyPickups = await _context.KeyMovements
+            var movementQuery = _context.KeyMovements
                 .AsNoTracking()
-                .Where(movement => movement.Timestamp >= from && movement.Timestamp < to)
+                .Where(movement => movement.Timestamp >= from && movement.Timestamp < to);
+            if (keyId.HasValue) {
+                movementQuery = movementQuery.Where(movement => movement.KeyId == keyId.Value);
+            }
+            if (!string.IsNullOrWhiteSpace(roomId)) {
+                movementQuery = movementQuery.Where(movement =>
+                    movement.Booking != null
+                        ? movement.Booking.RoomId == roomId
+                        : movement.Key.RoomId == roomId);
+            }
+            var keyPickups = await movementQuery
                 .Select(movement => movement.Timestamp)
                 .ToListAsync(cancellationToken);
 
@@ -144,6 +170,59 @@ namespace KulcsRendszer.Services.Services {
                 GroupBy = groupBy,
                 Periods = periods,
             };
+        }
+
+        public async Task<IReadOnlyList<ReportKeyOptionDto>> GetKeyOptionsAsync(
+            CancellationToken cancellationToken) {
+            var keys = await _context.Keys
+                .AsNoTracking()
+                .OrderBy(key => key.Id)
+                .ToListAsync(cancellationToken);
+
+            return keys
+                .Select(key => new ReportKeyOptionDto {
+                    Id = key.Id,
+                    IsMasterKey = key is MasterKey,
+                    Label = key is MasterKey masterKey
+                        ? masterKey.MasterKeyName
+                        : $"#{key.Id} – {key.RoomId ?? "terem nélkül"}",
+                })
+                .ToList();
+        }
+
+        private async Task<List<string>?> GetFilteredRoomIdsAsync(
+            string? roomId,
+            int? keyId,
+            CancellationToken cancellationToken) {
+            List<string>? roomIds = null;
+
+            if (keyId.HasValue) {
+                var key = await _context.Keys
+                    .AsNoTracking()
+                    .Include(item => (item as MasterKey)!.AccessibleRooms)
+                    .FirstOrDefaultAsync(item => item.Id == keyId.Value, cancellationToken);
+                if (key == null) {
+                    throw new KeysNotFoundException($"Key not found with id: {keyId.Value}");
+                }
+
+                roomIds = key is MasterKey masterKey
+                    ? masterKey.AccessibleRooms.Select(room => room.Id).ToList()
+                    : key.RoomId == null ? new List<string>() : new List<string> { key.RoomId };
+            }
+
+            if (!string.IsNullOrWhiteSpace(roomId)) {
+                bool roomExists = await _context.ClassRooms
+                    .AnyAsync(room => room.Id == roomId, cancellationToken);
+                if (!roomExists) {
+                    throw new ClassRoomNotFoundException($"Room not found with id: {roomId}");
+                }
+
+                roomIds = roomIds == null
+                    ? new List<string> { roomId }
+                    : roomIds.Where(id => id == roomId).ToList();
+            }
+
+            return roomIds;
         }
 
         private static void ValidatePeriod(DateTime from, DateTime to) {

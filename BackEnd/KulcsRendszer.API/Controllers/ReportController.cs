@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
 using KulcsRendszer.DataContext.Dtos;
@@ -36,9 +37,25 @@ namespace KulcsRendszer.API.Controllers {
             [FromQuery] DateTime from,
             [FromQuery] DateTime to,
             [FromQuery] string groupBy,
+            [FromQuery] string? roomId,
+            [FromQuery] int? keyId,
             CancellationToken cancellationToken) {
-            var report = await _reportService.GetTrafficAsync(from, to, groupBy, cancellationToken);
+            var report = await _reportService.GetTrafficAsync(
+                from,
+                to,
+                groupBy,
+                cancellationToken,
+                roomId,
+                keyId);
             return Ok(report);
+        }
+
+        [HttpGet("keys")]
+        [ProducesResponseType(typeof(IReadOnlyList<ReportKeyOptionDto>), StatusCodes.Status200OK)]
+        public async Task<ActionResult<IReadOnlyList<ReportKeyOptionDto>>> GetKeyOptions(
+            CancellationToken cancellationToken) {
+            var keys = await _reportService.GetKeyOptionsAsync(cancellationToken);
+            return Ok(keys);
         }
     }
 }

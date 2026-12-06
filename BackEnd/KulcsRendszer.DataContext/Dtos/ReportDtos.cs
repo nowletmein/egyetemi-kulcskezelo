@@ -25,6 +25,12 @@ namespace KulcsRendszer.DataContext.Dtos {
         public List<TrafficPeriodDto> Periods { get; set; } = new();
     }
 
+    public class ReportKeyOptionDto {
+        public int Id { get; set; }
+        public string Label { get; set; } = "";
+        public bool IsMasterKey { get; set; }
+    }
+
     public class TrafficPeriodDto {
         public DateTime PeriodStart { get; set; }
         public int BookingCount { get; set; }
