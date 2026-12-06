@@ -5,6 +5,7 @@ using System.Threading.Tasks;
 using KulcsRendszer.DataContext.Context;
 using KulcsRendszer.DataContext.Entities;
 using KulcsRendszer.DataContext.Enums;
+using KulcsRendszer.Services.Exceptions;
 using KulcsRendszer.Services.Services;
 using Microsoft.EntityFrameworkCore;
 using Xunit;
@@ -150,5 +151,104 @@ public class ReportServiceTests : IAsyncLifetime {
     public async Task GetTraffic_ShouldThrow_WhenGroupingIsInvalid() {
         await Assert.ThrowsAsync<ArgumentException>(
             () => _service.GetTrafficAsync(From, To, "month", CancellationToken.None));
+    }
+
+    private async Task<(Key Key, MasterKey MasterKey)> AddKeysWithPickupsAsync() {
+        var user = await _context.Users.SingleAsync();
+        var rooms = await _context.ClassRooms.ToListAsync();
+        var key = new Key { RoomId = "A102" };
+        var masterKey = new MasterKey { MasterKeyName = "A épület", AccessibleRooms = rooms };
+        _context.Keys.AddRange(key, masterKey);
+        await _context.SaveChangesAsync();
+
+        _context.KeyMovements.AddRange(
+            new KeyMovement {
+                KeyId = key.Id,
+                UserId = user.Id,
+                Timestamp = From.AddHours(9),
+                Status = "given out",
+                IdentificationMethod = "PIN"
+            },
+            new KeyMovement {
+                KeyId = masterKey.Id,
+                UserId = user.Id,
+                Timestamp = From.AddHours(10),
+                Status = "given out",
+                IdentificationMethod = "PIN"
+            });
+        await _context.SaveChangesAsync();
+        return (key, masterKey);
+    }
+
+    [Fact]
+    public async Task GetTraffic_ShouldFilterByRoom() {
+        await AddKeysWithPickupsAsync();
+
+        var report = await _service.GetTrafficAsync(
+            From,
+            To,
+            ReportService.GroupByDay,
+            CancellationToken.None,
+            roomId: "A102");
+
+        var period = Assert.Single(report.Periods);
+        Assert.Equal(0, period.BookingCount);
+        Assert.Equal(1, period.KeyPickupCount);
+    }
+
+    [Fact]
+    public async Task GetTraffic_ShouldFilterByKey() {
+        var (key, _) = await AddKeysWithPickupsAsync();
+
+        var report = await _service.GetTrafficAsync(
+            From,
+            To,
+            ReportService.GroupByDay,
+            CancellationToken.None,
+            keyId: key.Id);
+
+        var period = Assert.Single(report.Periods);
+        Assert.Equal(0, period.BookingCount);
+        Assert.Equal(1, period.KeyPickupCount);
+    }
+
+    [Fact]
+    public async Task GetTraffic_ShouldCountBookingsOfMasterKeyRooms() {
+        var (_, masterKey) = await AddKeysWithPickupsAsync();
+
+        var report = await _service.GetTrafficAsync(
+            From,
+            To,
+            ReportService.GroupByDay,
+            CancellationToken.None,
+            keyId: masterKey.Id);
+
+        var period = Assert.Single(report.Periods);
+        Assert.Equal(1, period.BookingCount);
+        Assert.Equal(1, period.NoShowCount);
+        Assert.Equal(1, period.KeyPickupCount);
+    }
+
+    [Fact]
+    public async Task GetTraffic_ShouldThrow_WhenKeyDoesNotExist() {
+        await Assert.ThrowsAsync<KeysNotFoundException>(
+            () => _service.GetTrafficAsync(
+                From,
+                To,
+                ReportService.GroupByDay,
+                CancellationToken.None,
+                keyId: 999));
+    }
+
+    [Fact]
+    public async Task GetKeyOptions_ShouldLabelNormalAndMasterKeys() {
+        var (key, masterKey) = await AddKeysWithPickupsAsync();
+
+        var options = await _service.GetKeyOptionsAsync(CancellationToken.None);
+
+        Assert.Equal($"#{key.Id} – A102", options.Single(option => option.Id == key.Id).Label);
+        var masterOption = options.Single(option => option.Id == masterKey.Id);
+        Assert.True(masterOption.IsMasterKey);
+        Assert.Equal("A épület", masterOption.Label);
     }
 }
