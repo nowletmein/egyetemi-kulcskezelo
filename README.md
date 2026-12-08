@@ -23,8 +23,10 @@ A rendszer celja egy kozpontositott, digitalis felulet biztositasa, amely:
 | :----------- | :-------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | **Oktato**   | Szabad termek keresese kapacitas alapjan, teremfoglalas inditasa, sajat foglalasok megtekintese, hibajegyek bejelentese.                                        |
 | **Portas**   | Kulcsok fizikai kiadasanak es visszavetelenek gyors rogzitese, kulcsstatuszok lekerdezese (benn/kint), serulesek es vesztesegek azonnali jelzese.               |
-| **Admin**    | Felhasznaloi fiokok es szerepkorok kezelese, uj termek es kulcsok felvitele, karbantartasok elrendelese, mesterkulcs-jogok kiosztasa, teljes audit log elerese. |
-| **Igazgato** | Statisztikai kimutatasok, kihasznaltsagi riportok es hibanaplok megtekintese (olvasasi jog).                                                                    |
+| **Admin**    | Felhasznaloi fiokok es szerepkorok kezelese, uj termek es kulcsok felvitele, karbantartasok elrendelese, mesterkulcs-jogok kiosztasa es hibajegyek kezelese.       |
+| **Igazgato** | Statisztikai kimutatasok, kihasznaltsagi riportok es az auditnaplo megtekintese (olvasasi jog).                                                                    |
+
+Az oktatoi feluleten az epuletek nev vagy kod alapjan kereshetok. A teremlista a teljes listaban nev, azonosito, ferohely, felszereltseg, epulet vagy emelet alapjan szurheto. A kivalasztott terem adatlapjarol foglalasi kerelem, az oktatoi oldalon pedig uj hibajegy kuldheto be es a sajat bejelentesek listaja is megtekintheto.
 
 ---
 
@@ -77,7 +79,7 @@ graph TB
 
         spa["<b>Kliens (UI)</b><br/><i>[React]</i><br/><small>Bejelentkezes, naptar, kulcskezelo, riportok</small>"]
         backend["<b>Backend API (Auth + Uzleti Logika)</b><br/><i>[C# / .NET]</i><br/><small>Autentikacio, RBAC, utkozesvizsgalat, audit log, ertesitesek</small>"]
-        database[("<b>Adatbazis</b><br/><i>[MSSQL]</i><br/><small>3NF adatmodell: termek, kulcsok, foglalások, audit</small>")]
+        database[("<b>Adatbazis</b><br/><i>[MSSQL]</i><br/><small>3NF adatmodell: termek, kulcsok, foglalások</small>")]
     end
 
     user -->|"Hasznalja<br/>HTTPS"| spa
@@ -236,7 +238,8 @@ Az API alap URL-je fejleszteskor `http://localhost:5000`. Az alábbi útvonalak 
 
 | Method | Útvonal                             | Leírás                                                                                                        | Jogosultság |
 | ------ | ----------------------------------- | ------------------------------------------------------------------------------------------------------------- | ----------- |
-| GET    | `/api/audit-log?page=1&pageSize=50` | Lapozott audit-eseményeket ad vissza. Opcionális szűrők: `fromUtc`, `toUtcExclusive`, `method`, `statusCode`. | Igazgató    |
+| GET    | `/api/audit-log?page=1&pageSize=50` | Lapozott audit-eseményeket ad vissza. Opcionális szűrők: `fromUtc`, `toUtcExclusive`, `method`, `statusCode`, `userId`; a `pageSize` értéke 1–100 lehet (alapértelmezés: 50). | Igazgató    |
+| GET    | `/api/audit-log/users`              | A felhasználó szerinti auditnapló-szűréshez szükséges felhasználókat adja vissza. | Igazgató    |
 
 Az API minden HTTP-műveletet naplóz (a CORS `OPTIONS` előellenőrzéseket kivéve), beleértve a sikertelen hitelesítési és jogosultsági válaszokat is. A napló JSON Lines formátumban, az API `App_Data/audit-log.jsonl` fájljába kerül; az `AuditLog:Directory` konfigurációval a könyvtár felülbírálható. A napló külön fájlban tárolódik, nem az adatbázisban. Kérés- és választestet, query stringet, IP-címet és hitelesítési adatot nem tárol; a kliens `User-Agent` értékét igen. A Docker Compose `audit_log_data` kötete az `/app/App_Data` könyvtárat tartóssá teszi.
 
@@ -339,6 +342,24 @@ A `RoomId` a hagyományos kulcshoz tartozó terem azonosítója. Mesterkulcs ese
 | GET    | `/api/maintenance`      | Az összes karbantartási időszakot listázza.                       | Admin       |
 | POST   | `/api/maintenance`      | Karbantartás létrehozása. JSON: `RoomId`, `StartTime`, `EndTime`. | Admin       |
 | DELETE | `/api/maintenance/{id}` | Karbantartási időszak törlése.                                    | Admin       |
+
+### Reports
+
+| Method | Útvonal                                                                  | Leírás                                                                        | Jogosultság |
+| ------ | ------------------------------------------------------------------------ | ----------------------------------------------------------------------------- | ----------- |
+| GET    | `/api/reports/utilization?from={from}&to={to}`                           | A megadott időszak teremkihasználtsági adatait adja vissza.                   | Igazgató    |
+| GET    | `/api/reports/traffic?from={from}&to={to}&groupBy=day`                   | A megadott időszak forgalmi adatait adja vissza (`groupBy`: `day` vagy `week`); opcionális szűrők: `roomId`, `keyId`. | Igazgató    |
+| GET    | `/api/reports/keys`                                                      | A forgalmi riportban használható kulcsokat listázza.                          | Igazgató    |
+
+### Riportfelület
+
+Az igazgatói felületen a kimutatások CSV-fájlként exportálhatók, és ahol értelmezhető, grafikonos vagy táblázatos nézet között lehet váltani.
+
+- A napi forgalomnál nap választható, és egy másik nappal összehasonlítható; az adat grafikonként vagy összesítő kártyákon jeleníthető meg, CSV-be exportálható.
+- A heti forgalom napokra bontott táblázatot és heti összesítést mutat. A grafikonon a napi bontás és a heti összesítés között lehet váltani; a heti adatok CSV-be exportálhatók.
+- A tetszőleges időszak forgalmánál kezdő és záró dátum-idő adható meg; a záró időpont nem része az időszaknak. A grafikon napi vagy heti bontásra állítható, az adatok lapozhatók és CSV-be exportálhatók.
+- A teremkihasználtságnál dátum-idő időszak és teremnév vagy -azonosító szerinti keresés használható. A kimutatás grafikonon vagy táblázatban jeleníthető meg, lapozható és CSV-be exportálható.
+- Az auditnapló dátum-idő, felhasználó, HTTP-művelet és státuszkód szerint szűrhető, valamint lapozható. CSV-be exportálható az aktuális oldal vagy a teljes, szűrésnek megfelelő napló.
 
 **Hitelesítés és jogosultságok**
 
