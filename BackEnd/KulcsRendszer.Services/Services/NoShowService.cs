@@ -28,6 +28,7 @@ namespace KulcsRendszer.Services.Services {
             var deadline = now - gracePeriod;
 
             var noShowBookings = await _context.Bookings
+                .Include(booking => booking.User)
                 .Where(booking =>
                     booking.Status == BookingStatuses.Active &&
                     booking.StartTime <= deadline &&
@@ -36,6 +37,11 @@ namespace KulcsRendszer.Services.Services {
 
             foreach (var booking in noShowBookings) {
                 booking.Status = BookingStatuses.NoShow;
+                UserNotificationHelper.Add(
+                    booking.User,
+                    $"A foglalásod nem megjelentként került rögzítésre: " +
+                    $"{booking.RoomId}, {booking.StartTime:yyyy.MM.dd HH:mm}. " +
+                    "Ha szerinted ez téves, keresd az adminisztrátort.");
             }
 
             await _context.SaveChangesAsync(cancellationToken);

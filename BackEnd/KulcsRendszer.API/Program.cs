@@ -82,10 +82,12 @@ namespace KulcsRendszer.API {
             builder.Services.AddScoped<IFloorService, FloorService>();
             builder.Services.AddScoped<IKeyService, KeyService>();
             builder.Services.AddScoped<INoShowService, NoShowService>();
+            builder.Services.AddScoped<IBookingReminderService, BookingReminderService>();
             builder.Services.AddScoped<IIssueTicketService, IssueTicketService>();
             builder.Services.AddScoped<IMaintenanceService, MaintenanceService>();
             builder.Services.AddScoped<IReportService, ReportService>();
             builder.Services.AddHostedService<NoShowBackgroundService>();
+            builder.Services.AddHostedService<BookingReminderBackgroundService>();
             builder.Services.AddHostedService<UnreturnedKeyMonitor>();
             //database service
             //builder.Services.AddDbContext<KulcsRendszerDbContext>(options =>

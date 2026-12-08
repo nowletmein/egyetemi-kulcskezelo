@@ -19,12 +19,12 @@ A rendszer celja egy kozpontositott, digitalis felulet biztositasa, amely:
 
 ## 2. Szerepkorok es jogosultsagok
 
-| Szerepkor    | Jogosultsagok es feladatok                                                                                                                                      |
-| :----------- | :-------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Oktato**   | Szabad termek keresese kapacitas alapjan, teremfoglalas inditasa, sajat foglalasok megtekintese, hibajegyek bejelentese.                                        |
-| **Portas**   | Kulcsok fizikai kiadasanak es visszavetelenek gyors rogzitese, kulcsstatuszok lekerdezese (benn/kint), serulesek es vesztesegek azonnali jelzese.               |
-| **Admin**    | Felhasznaloi fiokok es szerepkorok kezelese, uj termek es kulcsok felvitele, karbantartasok elrendelese, mesterkulcs-jogok kiosztasa es hibajegyek kezelese.       |
-| **Igazgato** | Statisztikai kimutatasok, kihasznaltsagi riportok es az auditnaplo megtekintese (olvasasi jog).                                                                    |
+| Szerepkor    | Jogosultsagok es feladatok                                                                                                                                   |
+| :----------- | :----------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Oktato**   | Szabad termek keresese kapacitas alapjan, teremfoglalas inditasa, sajat foglalasok megtekintese, hibajegyek bejelentese.                                     |
+| **Portas**   | Kulcsok fizikai kiadasanak es visszavetelenek gyors rogzitese, kulcsstatuszok lekerdezese (benn/kint), serulesek es vesztesegek azonnali jelzese.            |
+| **Admin**    | Felhasznaloi fiokok es szerepkorok kezelese, uj termek es kulcsok felvitele, karbantartasok elrendelese, mesterkulcs-jogok kiosztasa es hibajegyek kezelese. |
+| **Igazgato** | Statisztikai kimutatasok, kihasznaltsagi riportok es az auditnaplo megtekintese (olvasasi jog).                                                              |
 
 Az oktatoi feluleten az epuletek nev vagy kod alapjan kereshetok. A teremlista a teljes listaban nev, azonosito, ferohely, felszereltseg, epulet vagy emelet alapjan szurheto. A kivalasztott terem adatlapjarol foglalasi kerelem, az oktatoi oldalon pedig uj hibajegy kuldheto be es a sajat bejelentesek listaja is megtekintheto.
 
@@ -236,10 +236,10 @@ Az API alap URL-je fejleszteskor `http://localhost:5000`. Az alábbi útvonalak 
 
 ### Auditnaplo
 
-| Method | Útvonal                             | Leírás                                                                                                        | Jogosultság |
-| ------ | ----------------------------------- | ------------------------------------------------------------------------------------------------------------- | ----------- |
+| Method | Útvonal                             | Leírás                                                                                                                                                                        | Jogosultság |
+| ------ | ----------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------- |
 | GET    | `/api/audit-log?page=1&pageSize=50` | Lapozott audit-eseményeket ad vissza. Opcionális szűrők: `fromUtc`, `toUtcExclusive`, `method`, `statusCode`, `userId`; a `pageSize` értéke 1–100 lehet (alapértelmezés: 50). | Igazgató    |
-| GET    | `/api/audit-log/users`              | A felhasználó szerinti auditnapló-szűréshez szükséges felhasználókat adja vissza. | Igazgató    |
+| GET    | `/api/audit-log/users`              | A felhasználó szerinti auditnapló-szűréshez szükséges felhasználókat adja vissza.                                                                                             | Igazgató    |
 
 Az API minden HTTP-műveletet naplóz (a CORS `OPTIONS` előellenőrzéseket kivéve), beleértve a sikertelen hitelesítési és jogosultsági válaszokat is. A napló JSON Lines formátumban, az API `App_Data/audit-log.jsonl` fájljába kerül; az `AuditLog:Directory` konfigurációval a könyvtár felülbírálható. A napló külön fájlban tárolódik, nem az adatbázisban. Kérés- és választestet, query stringet, IP-címet és hitelesítési adatot nem tárol; a kliens `User-Agent` értékét igen. A Docker Compose `audit_log_data` kötete az `/app/App_Data` könyvtárat tartóssá teszi.
 
@@ -264,6 +264,12 @@ Az API minden HTTP-műveletet naplóz (a CORS `OPTIONS` előellenőrzéseket kiv
 | POST   | `/api/User/{userId}/notifications` | JSON szöveges üzenetet ad hozzá a megadott felhasználó értesítéseihez.                  | Bejelentkezett |
 | POST   | `/api/User/check-unreturned`       | Későn vissza nem adott kulcsokat keres; értesítést és a találatok listáját adja vissza. | Bejelentkezett |
 | DELETE | `/api/User/notifications`          | A bejelentkezett felhasználó értesítéseit törli.                                        | Bejelentkezett |
+
+Foglalás törlésekor a tulajdonos értesítést kap a teremről és az időpontról; az Admin által, például ütközés vagy időközben kiírt karbantartás miatt végrehajtott törlésről is érkezik értesítés.
+
+A hibajegy státuszának megváltozásakor a bejelentő, a foglalás „nem jelent meg” státuszba kerülésekor pedig a foglalás tulajdonosa kap értesítést.
+
+A foglalás előtt 15 perccel értesítés figyelmezteti a felhasználót a kezdésre és a kulcs átvételére. Ez csak aktív, még el nem kezdődött foglalásnál jelenik meg, és akkor nem küldjük, ha a kulcsot már felvették.
 
 ### Building
 
@@ -345,11 +351,11 @@ A `RoomId` a hagyományos kulcshoz tartozó terem azonosítója. Mesterkulcs ese
 
 ### Reports
 
-| Method | Útvonal                                                                  | Leírás                                                                        | Jogosultság |
-| ------ | ------------------------------------------------------------------------ | ----------------------------------------------------------------------------- | ----------- |
-| GET    | `/api/reports/utilization?from={from}&to={to}`                           | A megadott időszak teremkihasználtsági adatait adja vissza.                   | Igazgató    |
-| GET    | `/api/reports/traffic?from={from}&to={to}&groupBy=day`                   | A megadott időszak forgalmi adatait adja vissza (`groupBy`: `day` vagy `week`); opcionális szűrők: `roomId`, `keyId`. | Igazgató    |
-| GET    | `/api/reports/keys`                                                      | A forgalmi riportban használható kulcsokat listázza.                          | Igazgató    |
+| Method | Útvonal                                                | Leírás                                                                                                                | Jogosultság |
+| ------ | ------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------- | ----------- |
+| GET    | `/api/reports/utilization?from={from}&to={to}`         | A megadott időszak teremkihasználtsági adatait adja vissza.                                                           | Igazgató    |
+| GET    | `/api/reports/traffic?from={from}&to={to}&groupBy=day` | A megadott időszak forgalmi adatait adja vissza (`groupBy`: `day` vagy `week`); opcionális szűrők: `roomId`, `keyId`. | Igazgató    |
+| GET    | `/api/reports/keys`                                    | A forgalmi riportban használható kulcsokat listázza.                                                                  | Igazgató    |
 
 ### Riportfelület
 
