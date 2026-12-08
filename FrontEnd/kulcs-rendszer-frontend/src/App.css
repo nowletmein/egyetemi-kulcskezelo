@@ -2114,6 +2114,43 @@
   font: inherit;
 }
 
+.director-report-picker {
+  display: flex;
+  min-width: 220px;
+  flex-direction: column;
+  gap: 5px;
+  color: var(--text);
+  font-size: 11px;
+  font-weight: 650;
+}
+
+.director-report-picker input,
+.director-report-picker select {
+  min-height: 38px;
+  padding: 7px 9px;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: var(--bg);
+  color: var(--text-h);
+  font: inherit;
+}
+
+.director-report .director-metric {
+  background: var(--surface-raised);
+}
+
+.director-report-pickers {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.director-compare {
+  color: var(--text-h);
+  font-size: 12px;
+  font-weight: 600;
+}
+
 .audit-log-table-wrap {
   overflow-x: auto;
   border: 1px solid var(--border);

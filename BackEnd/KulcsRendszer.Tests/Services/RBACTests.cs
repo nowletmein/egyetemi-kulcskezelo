@@ -240,6 +240,15 @@ public class RBACTests {
     }
 
     [Fact]
+    public async Task ReportController_RequiresIgazgatoRole() {
+        var source = await LoadControllerSourceAsync("ReportController");
+
+        Assert.Matches(
+            @"\[Authorize\(Roles = ""Igazgato""\)\]\s*public\s+class\s+ReportController",
+            source);
+    }
+
+    [Fact]
     public async Task MaintenanceController_RequiresAdminRole() {
         var source = await LoadControllerSourceAsync("MaintenanceController");
 

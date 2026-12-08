@@ -84,6 +84,7 @@ namespace KulcsRendszer.API {
             builder.Services.AddScoped<INoShowService, NoShowService>();
             builder.Services.AddScoped<IIssueTicketService, IssueTicketService>();
             builder.Services.AddScoped<IMaintenanceService, MaintenanceService>();
+            builder.Services.AddScoped<IReportService, ReportService>();
             builder.Services.AddHostedService<NoShowBackgroundService>();
             builder.Services.AddHostedService<UnreturnedKeyMonitor>();
             //database service
