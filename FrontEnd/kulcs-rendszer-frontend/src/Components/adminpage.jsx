@@ -2020,12 +2020,6 @@ export default function AdminPage() {
             </button>
           </div>
 
-          <p className="admin-note">
-            Minden foglalás megjelenik. Teremnév, teremazonosító vagy épület
-            alapján kereshetsz. A jelenlegi API törlést támogat, jóváhagyást
-            vagy státuszmódosítást nem.
-          </p>
-
           {adminBookingsError && (
             <ErrorToast
               message={adminBookingsError}

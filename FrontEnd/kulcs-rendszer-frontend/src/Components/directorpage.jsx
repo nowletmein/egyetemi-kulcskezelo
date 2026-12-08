@@ -3,11 +3,26 @@ import { request } from "../api.js";
 import ErrorToast from "./errorToast.jsx";
 
 const AUDIT_LOG_PAGE_SIZE = 50;
+const AUDIT_LOG_EXPORT_PAGE_SIZE = 100;
+const REPORT_PAGE_SIZE = 20;
 
 function getLocalDateBoundaryUtc(date, dayOffset = 0) {
   const boundary = new Date(`${date}T00:00:00`);
   boundary.setDate(boundary.getDate() + dayOffset);
   return boundary.toISOString();
+}
+
+function toDateTimeLocalValue(date) {
+  const year = date.getFullYear();
+  const month = String(date.getMonth() + 1).padStart(2, "0");
+  const day = String(date.getDate()).padStart(2, "0");
+  const hours = String(date.getHours()).padStart(2, "0");
+  const minutes = String(date.getMinutes()).padStart(2, "0");
+  return `${year}-${month}-${day}T${hours}:${minutes}`;
+}
+
+function toUtcTimestamp(dateTime) {
+  return new Date(dateTime).toISOString();
 }
 
 const WEEK_OPTION_COUNT = 12;
@@ -47,14 +62,175 @@ function formatWeekLabel(weekStart) {
   return `${formatReportDate(start)} – ${formatReportDate(end)}`;
 }
 
-async function loadTraffic(fromDate, dayCount, filters) {
+const TRAFFIC_CHART_SERIES = [
+  {
+    key: "bookingCount",
+    label: "Foglalások",
+    className: "report-chart-bar--bookings",
+  },
+  {
+    key: "noShowCount",
+    label: "Meg nem jelent",
+    className: "report-chart-bar--no-shows",
+  },
+  {
+    key: "keyPickupCount",
+    label: "Kulcskiadások",
+    className: "report-chart-bar--pickups",
+  },
+];
+
+function ReportViewToggle({ view, onChange, label }) {
+  return (
+    <div className="report-view-toggle" role="group" aria-label={label}>
+      <button
+        type="button"
+        className="admin-button"
+        aria-pressed={view === "table"}
+        onClick={() => onChange("table")}
+      >
+        Táblázat
+      </button>
+      <button
+        type="button"
+        className="admin-button"
+        aria-pressed={view === "chart"}
+        onClick={() => onChange("chart")}
+      >
+        Grafikon
+      </button>
+    </div>
+  );
+}
+
+function ReportAggregationToggle({ value, onChange, label }) {
+  return (
+    <div className="report-view-toggle" role="group" aria-label={label}>
+      <button
+        type="button"
+        className="admin-button"
+        aria-pressed={value === "daily"}
+        onClick={() => onChange("daily")}
+      >
+        Napi bontás
+      </button>
+      <button
+        type="button"
+        className="admin-button"
+        aria-pressed={value === "weekly"}
+        onClick={() => onChange("weekly")}
+      >
+        Heti összesítés
+      </button>
+    </div>
+  );
+}
+
+function TrafficChart({ periods, label }) {
+  const maxValue = Math.max(
+    1,
+    ...periods.flatMap((period) =>
+      TRAFFIC_CHART_SERIES.map((series) =>
+        Math.max(0, Number(period[series.key]) || 0),
+      ),
+    ),
+  );
+
+  return (
+    <div className="report-chart" role="group" aria-label={label}>
+      <div className="report-chart-legend" aria-label="Jelmagyarázat">
+        {TRAFFIC_CHART_SERIES.map((series) => (
+          <span key={series.key}>
+            <i
+              className={`report-chart-dot ${series.className}`}
+              aria-hidden="true"
+            />
+            {series.label}
+          </span>
+        ))}
+      </div>
+      {periods.map((period, index) => (
+        <article
+          className={`report-chart-period${period.isTotal ? " report-chart-period--total" : ""}${period.isSummary ? " report-chart-period--summary" : ""}`}
+          key={period.periodStart ?? `period-${index}`}
+        >
+          <h3>
+            {period.label ??
+              formatReportDate(period.periodStart, {
+                dateStyle: "medium",
+                timeStyle:
+                  typeof period.periodStart === "string" &&
+                  period.periodStart.includes("T")
+                    ? "short"
+                    : undefined,
+              })}
+          </h3>
+          <div className="report-chart-series-list">
+            {TRAFFIC_CHART_SERIES.map((series) => {
+              const value = Math.max(0, Number(period[series.key]) || 0);
+              return (
+                <div className="report-chart-series" key={series.key}>
+                  <span>{series.label}</span>
+                  <div className="report-chart-track" aria-hidden="true">
+                    <span
+                      className={`report-chart-bar ${series.className}`}
+                      style={{ width: `${(value / maxValue) * 100}%` }}
+                    />
+                  </div>
+                  <strong>{value}</strong>
+                </div>
+              );
+            })}
+          </div>
+        </article>
+      ))}
+    </div>
+  );
+}
+
+function UtilizationChart({ rooms }) {
+  return (
+    <div
+      className="report-chart utilization-chart"
+      role="list"
+      aria-label="Teremkihasználtsági grafikon"
+    >
+      {rooms.map((room) => {
+        const utilization = Math.max(0, Number(room.utilizationPercent) || 0);
+        return (
+          <div
+            className="utilization-chart-row"
+            role="listitem"
+            key={room.roomId}
+          >
+            <div className="utilization-chart-heading">
+              <strong>{room.roomName}</strong>
+              <small>{room.roomId}</small>
+              <b>{utilization}%</b>
+            </div>
+            <div
+              className="report-chart-track"
+              role="img"
+              aria-label={`${room.roomName}: ${utilization}% kihasználtság`}
+            >
+              <span
+                className="report-chart-bar report-chart-bar--utilization"
+                style={{ width: `${Math.min(100, utilization)}%` }}
+              />
+            </div>
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+async function loadTraffic(fromDate, dayCount) {
   const query = new URLSearchParams({
     from: getLocalDateBoundaryUtc(fromDate),
     to: getLocalDateBoundaryUtc(fromDate, dayCount),
     groupBy: "day",
   });
-  if (filters.roomId) query.set("roomId", filters.roomId);
-  if (filters.keyId) query.set("keyId", filters.keyId);
   const result = await request(`/reports/traffic?${query}`);
   if (!result || !Array.isArray(result.periods)) {
     throw new Error("A forgalmi kimutatás API-válasza érvénytelen formátumú.");
@@ -78,6 +254,43 @@ function sumTraffic(periods) {
   );
 }
 
+function aggregateTrafficByWeek(periods) {
+  return Array.from({ length: Math.ceil(periods.length / 7) }, (_, index) => {
+    const weekPeriods = periods.slice(index * 7, index * 7 + 7);
+    const firstPeriod = weekPeriods[0];
+    const lastPeriod = weekPeriods[weekPeriods.length - 1];
+    return {
+      ...sumTraffic(weekPeriods),
+      periodStart: `week-${index + 1}-${firstPeriod.periodStart}`,
+      label: `${index + 1}. hét (${formatReportDate(firstPeriod.periodStart)} – ${formatReportDate(lastPeriod.periodStart)})`,
+      isSummary: true,
+    };
+  });
+}
+
+function exportCsv(filename, headers, rows) {
+  const escapeValue = (value) => {
+    let text = value === null || value === undefined ? "" : String(value);
+    if (typeof value === "string" && /^[\t\r ]*[=+\-@]/.test(text)) {
+      text = `'${text}`;
+    }
+    return `"${text.replace(/"/g, '""')}"`;
+  };
+  const content = `\uFEFF${[headers, ...rows]
+    .map((row) => row.map(escapeValue).join(";"))
+    .join("\r\n")}`;
+  const url = URL.createObjectURL(
+    new Blob([content], { type: "text/csv;charset=utf-8" }),
+  );
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = filename;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  window.setTimeout(() => URL.revokeObjectURL(url), 0);
+}
+
 function formatAuditTimestamp(value) {
   const date = new Date(value);
   return Number.isNaN(date.getTime())
@@ -86,6 +299,114 @@ function formatAuditTimestamp(value) {
         dateStyle: "medium",
         timeStyle: "medium",
       }).format(date);
+}
+
+const AUDIT_CSV_HEADERS = [
+  "Időpont",
+  "Felhasználó",
+  "Azonosító",
+  "Szerepkör",
+  "HTTP művelet",
+  "Útvonal",
+  "Státusz",
+  "Kliensadat",
+  "Időtartam (ms)",
+];
+
+function toAuditCsvRow(entry) {
+  return [
+    entry.occurredAtUtc,
+    entry.userName,
+    entry.userId,
+    entry.roles,
+    entry.method,
+    entry.path,
+    entry.statusCode,
+    entry.userAgent,
+    entry.durationMilliseconds,
+  ];
+}
+
+function createAuditLogQuery(filters, page, pageSize, toUtcExclusiveOverride) {
+  const query = new URLSearchParams({
+    page: String(page),
+    pageSize: String(pageSize),
+  });
+
+  if (filters.fromDateTime) {
+    query.set("fromUtc", toUtcTimestamp(filters.fromDateTime));
+  }
+  if (filters.toDateTime) {
+    query.set("toUtcExclusive", toUtcTimestamp(filters.toDateTime));
+  }
+  if (filters.userId) query.set("userId", filters.userId);
+  if (filters.method) query.set("method", filters.method);
+  if (filters.statusCode) query.set("statusCode", filters.statusCode);
+  if (toUtcExclusiveOverride) {
+    query.set("toUtcExclusive", toUtcExclusiveOverride);
+  }
+
+  return query;
+}
+
+function validateAuditLogPage(result) {
+  if (
+    !result ||
+    !Array.isArray(result.items) ||
+    !Number.isInteger(result.totalCount) ||
+    result.totalCount < 0
+  ) {
+    throw new Error("Az auditnapló API-válasza érvénytelen formátumú.");
+  }
+  return result;
+}
+
+async function loadAllAuditLogEntries(filters, onProgress) {
+  const exportStartedAt = new Date();
+  const requestedTo = filters.toDateTime ? new Date(filters.toDateTime) : null;
+  const exportTo =
+    requestedTo && requestedTo < exportStartedAt
+      ? requestedTo
+      : exportStartedAt;
+  const toUtcExclusive = exportTo.toISOString();
+  const firstQuery = createAuditLogQuery(
+    filters,
+    1,
+    AUDIT_LOG_EXPORT_PAGE_SIZE,
+    toUtcExclusive,
+  );
+  const firstPage = validateAuditLogPage(
+    await request(`/audit-log?${firstQuery}`),
+  );
+  const entries = [...firstPage.items];
+  const totalCount = firstPage.totalCount;
+  const pageCount = Math.ceil(totalCount / AUDIT_LOG_EXPORT_PAGE_SIZE);
+  onProgress(entries.length, totalCount);
+
+  for (let page = 2; page <= pageCount; page += 1) {
+    const query = createAuditLogQuery(
+      filters,
+      page,
+      AUDIT_LOG_EXPORT_PAGE_SIZE,
+      toUtcExclusive,
+    );
+    const result = validateAuditLogPage(await request(`/audit-log?${query}`));
+    if (result.totalCount !== totalCount) {
+      throw new Error(
+        "A napló exportálás közben megváltozott. Próbáld újra az exportot.",
+      );
+    }
+    entries.push(...result.items);
+    onProgress(entries.length, totalCount);
+  }
+
+  if (entries.length !== totalCount) {
+    throw new Error(
+      "Nem sikerült a napló minden sorát lekérni. Próbáld újra az exportot.",
+    );
+  }
+
+  return entries;
 }
 
 export default function DirectorPage() {
@@ -98,8 +419,8 @@ export default function DirectorPage() {
   const [error, setError] = useState("");
   const [refreshCount, setRefreshCount] = useState(0);
   const [auditFilters, setAuditFilters] = useState({
-    fromDate: "",
-    toDate: "",
+    fromDateTime: "",
+    toDateTime: "",
     userId: "",
     method: "",
     statusCode: "",
@@ -115,14 +436,28 @@ export default function DirectorPage() {
   });
   const [auditLoading, setAuditLoading] = useState(true);
   const [auditError, setAuditError] = useState("");
+  const [auditExportLoading, setAuditExportLoading] = useState(false);
+  const [auditExportProgress, setAuditExportProgress] = useState("");
+  const [auditExportError, setAuditExportError] = useState("");
   const [auditUsers, setAuditUsers] = useState([]);
-  const [weekOptions] = useState(getRecentWeekStarts);
-  const [trafficFilters, setTrafficFilters] = useState({
-    roomId: "",
-    keyId: "",
+  const [trafficRangeFilters, setTrafficRangeFilters] = useState(() => {
+    const to = new Date();
+    const from = new Date(to);
+    from.setDate(from.getDate() - 6);
+    from.setHours(0, 0, 0, 0);
+    return {
+      fromDateTime: toDateTimeLocalValue(from),
+      toDateTime: toDateTimeLocalValue(to),
+    };
   });
-  const [roomOptions, setRoomOptions] = useState([]);
-  const [keyOptions, setKeyOptions] = useState([]);
+  const [appliedTrafficRangeFilters, setAppliedTrafficRangeFilters] =
+    useState(trafficRangeFilters);
+  const [trafficRange, setTrafficRange] = useState(null);
+  const [trafficRangeLoading, setTrafficRangeLoading] = useState(false);
+  const [trafficRangeError, setTrafficRangeError] = useState("");
+  const [trafficRangePage, setTrafficRangePage] = useState(1);
+  const [utilizationPage, setUtilizationPage] = useState(1);
+  const [weekOptions] = useState(getRecentWeekStarts);
   const [dailyDate, setDailyDate] = useState(() =>
     toDateInputValue(new Date()),
   );
@@ -130,12 +465,25 @@ export default function DirectorPage() {
   const [compareDate, setCompareDate] = useState("");
   const [compareDaily, setCompareDaily] = useState(null);
   const [dailyError, setDailyError] = useState("");
+  const [dailyView, setDailyView] = useState("table");
   const [weekStart, setWeekStart] = useState(weekOptions[0]);
   const [weekly, setWeekly] = useState(null);
   const [weeklyError, setWeeklyError] = useState("");
+  const [weeklyView, setWeeklyView] = useState("table");
+  const [weeklyGranularity, setWeeklyGranularity] = useState("daily");
+  const [trafficRangeView, setTrafficRangeView] = useState("table");
+  const [trafficRangeGranularity, setTrafficRangeGranularity] =
+    useState("daily");
+  const [utilizationView, setUtilizationView] = useState("table");
   const [utilizationFilters, setUtilizationFilters] = useState(() => {
-    const today = toDateInputValue(new Date());
-    return { fromDate: addDays(today, -29), toDate: today };
+    const to = new Date();
+    const from = new Date(to);
+    from.setDate(from.getDate() - 29);
+    from.setHours(0, 0, 0, 0);
+    return {
+      fromDateTime: toDateTimeLocalValue(from),
+      toDateTime: toDateTimeLocalValue(to),
+    };
   });
   const [appliedUtilizationFilters, setAppliedUtilizationFilters] =
     useState(utilizationFilters);
@@ -192,43 +540,16 @@ export default function DirectorPage() {
 
   useEffect(() => {
     let cancelled = false;
-    const query = new URLSearchParams({
-      page: String(auditPage),
-      pageSize: String(AUDIT_LOG_PAGE_SIZE),
-    });
-
-    if (appliedAuditFilters.fromDate) {
-      query.set(
-        "fromUtc",
-        getLocalDateBoundaryUtc(appliedAuditFilters.fromDate),
-      );
-    }
-    if (appliedAuditFilters.toDate) {
-      query.set(
-        "toUtcExclusive",
-        getLocalDateBoundaryUtc(appliedAuditFilters.toDate, 1),
-      );
-    }
-    if (appliedAuditFilters.userId) {
-      query.set("userId", appliedAuditFilters.userId);
-    }
-    if (appliedAuditFilters.method) {
-      query.set("method", appliedAuditFilters.method);
-    }
-    if (appliedAuditFilters.statusCode) {
-      query.set("statusCode", appliedAuditFilters.statusCode);
-    }
+    const query = createAuditLogQuery(
+      appliedAuditFilters,
+      auditPage,
+      AUDIT_LOG_PAGE_SIZE,
+    );
 
     request(`/audit-log?${query}`)
       .then((result) => {
-        if (
-          !result ||
-          !Array.isArray(result.items) ||
-          !Number.isInteger(result.totalCount)
-        ) {
-          throw new Error("Az auditnapló API-válasza érvénytelen formátumú.");
-        }
-        if (!cancelled) setAuditLog(result);
+        const page = validateAuditLogPage(result);
+        if (!cancelled) setAuditLog(page);
       })
       .catch((requestError) => {
         if (cancelled) return;
@@ -268,37 +589,12 @@ export default function DirectorPage() {
   }, [auditRefreshCount]);
 
   useEffect(() => {
-    let cancelled = false;
-
-    Promise.allSettled([
-      request("/Room/getall"),
-      request("/reports/keys"),
-    ]).then(([roomsResult, keysResult]) => {
-      if (cancelled) return;
-      setRoomOptions(
-        roomsResult.status === "fulfilled" && Array.isArray(roomsResult.value)
-          ? roomsResult.value
-          : [],
-      );
-      setKeyOptions(
-        keysResult.status === "fulfilled" && Array.isArray(keysResult.value)
-          ? keysResult.value
-          : [],
-      );
-    });
-
-    return () => {
-      cancelled = true;
-    };
-  }, []);
-
-  useEffect(() => {
     if (!dailyDate) return undefined;
     let cancelled = false;
 
     Promise.all([
-      loadTraffic(dailyDate, 1, trafficFilters),
-      compareDate ? loadTraffic(compareDate, 1, trafficFilters) : null,
+      loadTraffic(dailyDate, 1),
+      compareDate ? loadTraffic(compareDate, 1) : null,
     ])
       .then(([periods, comparePeriods]) => {
         if (cancelled) return;
@@ -318,12 +614,12 @@ export default function DirectorPage() {
     return () => {
       cancelled = true;
     };
-  }, [dailyDate, compareDate, trafficFilters]);
+  }, [dailyDate, compareDate]);
 
   useEffect(() => {
     let cancelled = false;
 
-    loadTraffic(weekStart, 7, trafficFilters)
+    loadTraffic(weekStart, 7)
       .then((periods) => {
         if (cancelled) return;
         setWeekly(periods);
@@ -340,13 +636,60 @@ export default function DirectorPage() {
     return () => {
       cancelled = true;
     };
-  }, [weekStart, trafficFilters]);
+  }, [weekStart]);
+
+  useEffect(() => {
+    let cancelled = false;
+
+    const loadTrafficRange = async () => {
+      setTrafficRangeLoading(true);
+      setTrafficRangeError("");
+      try {
+        const from = new Date(appliedTrafficRangeFilters.fromDateTime);
+        const to = new Date(appliedTrafficRangeFilters.toDateTime);
+        if (
+          Number.isNaN(from.getTime()) ||
+          Number.isNaN(to.getTime()) ||
+          from >= to
+        ) {
+          throw new Error(
+            "A kezdő időpontnak korábbinak kell lennie a záró időpontnál.",
+          );
+        }
+
+        const query = new URLSearchParams({
+          from: from.toISOString(),
+          to: to.toISOString(),
+          groupBy: "day",
+        });
+        const result = await request(`/reports/traffic?${query}`);
+        if (!result || !Array.isArray(result.periods)) {
+          throw new Error("A forgalmi riport válasza érvénytelen formátumú.");
+        }
+        if (!cancelled) setTrafficRange(result.periods);
+      } catch (requestError) {
+        if (!cancelled) {
+          setTrafficRange(null);
+          setTrafficRangeError(
+            `Az időszakos forgalmi riport betöltése nem sikerült: ${requestError.message}`,
+          );
+        }
+      } finally {
+        if (!cancelled) setTrafficRangeLoading(false);
+      }
+    };
+
+    loadTrafficRange();
+    return () => {
+      cancelled = true;
+    };
+  }, [appliedTrafficRangeFilters]);
 
   useEffect(() => {
     let cancelled = false;
     const query = new URLSearchParams({
-      from: getLocalDateBoundaryUtc(appliedUtilizationFilters.fromDate),
-      to: getLocalDateBoundaryUtc(appliedUtilizationFilters.toDate, 1),
+      from: toUtcTimestamp(appliedUtilizationFilters.fromDateTime),
+      to: toUtcTimestamp(appliedUtilizationFilters.toDateTime),
     });
 
     request(`/reports/utilization?${query}`)
@@ -373,6 +716,22 @@ export default function DirectorPage() {
   }, [appliedUtilizationFilters]);
 
   const weeklyTotal = weekly ? sumTraffic(weekly) : null;
+  const weeklyTotalChartPeriods = weekly
+    ? [
+        {
+          ...weeklyTotal,
+          periodStart: "weekly-total",
+          label: "Heti összesen",
+          isTotal: true,
+        },
+      ]
+    : [];
+  const dailyChartPeriods = [
+    ...(daily ? [{ ...daily, periodStart: `${dailyDate}T00:00:00` }] : []),
+    ...(compareDaily
+      ? [{ ...compareDaily, periodStart: `${compareDate}T00:00:00` }]
+      : []),
+  ];
   const normalizedSearch = utilizationSearch.trim().toLocaleLowerCase("hu");
   const visibleRooms = (utilization?.rooms ?? []).filter(
     (room) =>
@@ -380,6 +739,58 @@ export default function DirectorPage() {
       room.roomName.toLocaleLowerCase("hu").includes(normalizedSearch) ||
       room.roomId.toLocaleLowerCase("hu").includes(normalizedSearch),
   );
+  const utilizationPageCount = Math.max(
+    1,
+    Math.ceil(visibleRooms.length / REPORT_PAGE_SIZE),
+  );
+  const pagedUtilizationRooms = visibleRooms.slice(
+    (utilizationPage - 1) * REPORT_PAGE_SIZE,
+    utilizationPage * REPORT_PAGE_SIZE,
+  );
+  const trafficRangePeriods = trafficRange ?? [];
+  const aggregatedTrafficRangePeriods =
+    aggregateTrafficByWeek(trafficRangePeriods);
+  const displayedTrafficRangePeriods =
+    trafficRangeView === "chart" && trafficRangeGranularity === "weekly"
+      ? aggregatedTrafficRangePeriods
+      : trafficRangePeriods;
+  const trafficRangePageCount = Math.max(
+    1,
+    Math.ceil(displayedTrafficRangePeriods.length / REPORT_PAGE_SIZE),
+  );
+  const pagedTrafficRange = displayedTrafficRangePeriods.slice(
+    (trafficRangePage - 1) * REPORT_PAGE_SIZE,
+    trafficRangePage * REPORT_PAGE_SIZE,
+  );
+
+  const exportFullAuditLog = async () => {
+    setAuditExportLoading(true);
+    setAuditExportError("");
+    setAuditExportProgress("A teljes napló összegyűjtése...");
+
+    try {
+      const entries = await loadAllAuditLogEntries(
+        appliedAuditFilters,
+        (loadedCount, totalCount) => {
+          setAuditExportProgress(
+            `Összegyűjtött események: ${loadedCount.toLocaleString("hu-HU")} / ${totalCount.toLocaleString("hu-HU")}`,
+          );
+        },
+      );
+      exportCsv(
+        `auditnaplo-teljes-${new Date().toISOString().slice(0, 10)}.csv`,
+        AUDIT_CSV_HEADERS,
+        entries.map(toAuditCsvRow),
+      );
+    } catch (requestError) {
+      setAuditExportError(
+        `A teljes napló exportja nem sikerült: ${requestError.message}`,
+      );
+    } finally {
+      setAuditExportLoading(false);
+      setAuditExportProgress("");
+    }
+  };
 
   const refreshSummary = () => {
     setLoading(true);
@@ -426,81 +837,6 @@ export default function DirectorPage() {
         <div className="admin-panel-heading">
           <div>
             <p className="admin-eyebrow">FORGALMI KIMUTATÁS</p>
-            <h2>Szűrés teremre vagy kulcsra</h2>
-          </div>
-        </div>
-        <div className="audit-log-filters">
-          <label>
-            Terem
-            <select
-              value={trafficFilters.roomId}
-              onChange={(event) =>
-                setTrafficFilters((filters) => ({
-                  ...filters,
-                  roomId: event.target.value,
-                }))
-              }
-            >
-              <option value="">Minden terem</option>
-              {roomOptions.map((room) => (
-                <option key={room.id} value={room.id}>
-                  {room.name ? `${room.name} (${room.id})` : room.id}
-                </option>
-              ))}
-            </select>
-          </label>
-          <label>
-            Kulcs
-            <select
-              value={trafficFilters.keyId}
-              onChange={(event) =>
-                setTrafficFilters((filters) => ({
-                  ...filters,
-                  keyId: event.target.value,
-                }))
-              }
-            >
-              <option value="">Minden kulcs</option>
-              <optgroup label="Normál kulcsok">
-                {keyOptions
-                  .filter((key) => !key.isMasterKey)
-                  .map((key) => (
-                    <option key={key.id} value={key.id}>
-                      {key.label}
-                    </option>
-                  ))}
-              </optgroup>
-              <optgroup label="Mesterkulcsok">
-                {keyOptions
-                  .filter((key) => key.isMasterKey)
-                  .map((key) => (
-                    <option key={key.id} value={key.id}>
-                      {key.label}
-                    </option>
-                  ))}
-              </optgroup>
-            </select>
-          </label>
-          <button
-            type="button"
-            className="admin-button"
-            onClick={() => setTrafficFilters({ roomId: "", keyId: "" })}
-            disabled={!trafficFilters.roomId && !trafficFilters.keyId}
-          >
-            Szűrés törlése
-          </button>
-        </div>
-        <p className="admin-count">
-          A szűrés a napi és a heti forgalmi kimutatásra is vonatkozik. Kulcs
-          választásakor a kulcs által nyitható termek foglalásai és a kulcs
-          kiadásai számítanak.
-        </p>
-      </section>
-
-      <section className="admin-panel director-report">
-        <div className="admin-panel-heading">
-          <div>
-            <p className="admin-eyebrow">FORGALMI KIMUTATÁS</p>
             <h2>Napi forgalom</h2>
           </div>
           <div className="director-report-pickers">
@@ -522,39 +858,96 @@ export default function DirectorPage() {
                 onChange={(event) => setCompareDate(event.target.value)}
               />
             </label>
+            <button
+              type="button"
+              className="admin-button"
+              onClick={() =>
+                exportCsv(
+                  `forgalom-napi-${dailyDate}.csv`,
+                  [
+                    "Dátum",
+                    "Foglalások",
+                    "Meg nem jelent",
+                    "Kulcskiadások",
+                    "Összehasonlított nap",
+                    "Összehasonlított foglalások",
+                    "Összehasonlított meg nem jelent",
+                    "Összehasonlított kulcskiadások",
+                  ],
+                  [
+                    [
+                      dailyDate,
+                      daily.bookingCount,
+                      daily.noShowCount,
+                      daily.keyPickupCount,
+                      compareDate,
+                      compareDaily?.bookingCount,
+                      compareDaily?.noShowCount,
+                      compareDaily?.keyPickupCount,
+                    ],
+                  ],
+                )
+              }
+              disabled={!daily}
+            >
+              CSV export
+            </button>
           </div>
         </div>
+        <p className="director-report-help">
+          A kiválasztott naptári nap összesítése. Válassz másik napot, vagy add
+          meg az összehasonlítás napját.
+        </p>
         {dailyError && (
           <p className="audit-log-error" role="alert">
             {dailyError}
           </p>
         )}
-        <div className="director-metrics" aria-live="polite">
-          {[
-            ["Foglalások", "bookingCount"],
-            ["Meg nem jelent", "noShowCount"],
-            ["Kulcskiadások", "keyPickupCount"],
-          ].map(([label, field]) => (
-            <article className="admin-panel director-metric" key={label}>
-              <p className="admin-eyebrow">{label.toLocaleUpperCase("hu")}</p>
-              <strong>{daily?.[field] ?? "—"}</strong>
-              <span>
-                {dailyDate
-                  ? formatReportDate(`${dailyDate}T00:00:00`, {
-                      dateStyle: "full",
-                    })
-                  : "Válassz napot"}
-              </span>
-              {daily && compareDaily && (
-                <span className="director-compare">
-                  {formatReportDate(`${compareDate}T00:00:00`)}:{" "}
-                  {compareDaily[field]}, eltérés:{" "}
-                  {formatDifference(daily[field], compareDaily[field])}
+        <ReportViewToggle
+          view={dailyView}
+          onChange={setDailyView}
+          label="Napi forgalom nézete"
+        />
+        {dailyView === "chart" ? (
+          dailyChartPeriods.length ? (
+            <TrafficChart
+              periods={dailyChartPeriods}
+              label="Napi forgalmi grafikon"
+            />
+          ) : (
+            <p className="admin-empty">A grafikon betöltése folyamatban van.</p>
+          )
+        ) : (
+          <div className="director-metrics" aria-live="polite">
+            {[
+              ["Foglalások", "bookingCount", "director-metric--bookings"],
+              ["Meg nem jelent", "noShowCount", "director-metric--no-shows"],
+              ["Kulcskiadások", "keyPickupCount", "director-metric--pickups"],
+            ].map(([label, field, colorClass]) => (
+              <article
+                className={`admin-panel director-metric ${colorClass}`}
+                key={label}
+              >
+                <p className="admin-eyebrow">{label.toLocaleUpperCase("hu")}</p>
+                <strong>{daily?.[field] ?? "—"}</strong>
+                <span>
+                  {dailyDate
+                    ? formatReportDate(`${dailyDate}T00:00:00`, {
+                        dateStyle: "full",
+                      })
+                    : "Válassz napot"}
                 </span>
-              )}
-            </article>
-          ))}
-        </div>
+                {daily && compareDaily && (
+                  <span className="director-compare">
+                    {formatReportDate(`${compareDate}T00:00:00`)}:{" "}
+                    {compareDaily[field]}, eltérés:{" "}
+                    {formatDifference(daily[field], compareDaily[field])}
+                  </span>
+                )}
+              </article>
+            ))}
+          </div>
+        )}
       </section>
 
       <section className="admin-panel director-report">
@@ -563,29 +956,87 @@ export default function DirectorPage() {
             <p className="admin-eyebrow">FORGALMI KIMUTATÁS</p>
             <h2>Heti forgalom</h2>
           </div>
-          <label className="director-report-picker">
-            Hét
-            <select
-              value={weekStart}
-              onChange={(event) => setWeekStart(event.target.value)}
+          <div className="director-report-pickers">
+            <label className="director-report-picker">
+              Hét
+              <select
+                value={weekStart}
+                onChange={(event) => setWeekStart(event.target.value)}
+              >
+                {weekOptions.map((option) => (
+                  <option key={option} value={option}>
+                    {formatWeekLabel(option)}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <button
+              type="button"
+              className="admin-button"
+              onClick={() =>
+                exportCsv(
+                  `forgalom-heti-${weekStart}.csv`,
+                  ["Nap", "Foglalások", "Meg nem jelent", "Kulcskiadások"],
+                  [
+                    ...weekly.map((period) => [
+                      period.periodStart,
+                      period.bookingCount,
+                      period.noShowCount,
+                      period.keyPickupCount,
+                    ]),
+                    [
+                      "Heti összesen",
+                      weeklyTotal.bookingCount,
+                      weeklyTotal.noShowCount,
+                      weeklyTotal.keyPickupCount,
+                    ],
+                  ],
+                )
+              }
+              disabled={!weekly}
             >
-              {weekOptions.map((option) => (
-                <option key={option} value={option}>
-                  {formatWeekLabel(option)}
-                </option>
-              ))}
-            </select>
-          </label>
+              CSV export
+            </button>
+          </div>
         </div>
+        <p className="director-report-help">
+          A táblázat a hét napjait mutatja külön sorokban. A grafikonon
+          válthatsz a napi bontás és a heti összesítés között.
+        </p>
         {weeklyError && (
           <p className="audit-log-error" role="alert">
             {weeklyError}
           </p>
         )}
-        <div className="audit-log-table-wrap" aria-live="polite">
-          {!weekly ? (
-            <p className="admin-empty">Heti kimutatás betöltése...</p>
-          ) : (
+        <ReportViewToggle
+          view={weeklyView}
+          onChange={setWeeklyView}
+          label="Heti forgalom nézete"
+        />
+        {!weekly ? (
+          <p className="admin-empty">Heti kimutatás betöltése...</p>
+        ) : weeklyView === "chart" ? (
+          <>
+            <ReportAggregationToggle
+              value={weeklyGranularity}
+              onChange={setWeeklyGranularity}
+              label="Heti forgalom bontása"
+            />
+            <TrafficChart
+              periods={
+                weeklyGranularity === "weekly"
+                  ? weeklyTotalChartPeriods
+                  : weekly
+              }
+              label={
+                weeklyGranularity === "weekly"
+                  ? "Heti forgalom összesítése"
+                  : "Heti forgalom napi bontása"
+              }
+            />
+          </>
+        ) : (
+          <div className="audit-log-table-wrap" aria-live="polite">
             <table className="audit-log-table">
               <thead>
                 <tr>
@@ -620,8 +1071,204 @@ export default function DirectorPage() {
                 </tr>
               </tfoot>
             </table>
-          )}
+          </div>
+        )}
+      </section>
+
+      <section className="admin-panel director-report">
+        <div className="admin-panel-heading">
+          <div>
+            <p className="admin-eyebrow">FORGALMI KIMUTATÁS</p>
+            <h2>Forgalom tetszőleges időszakra</h2>
+          </div>
+          <button
+            type="button"
+            className="admin-button"
+            onClick={() =>
+              exportCsv(
+                `forgalom-idoszak-${appliedTrafficRangeFilters.fromDateTime.replace(/[^0-9]/g, "")}.csv`,
+                [
+                  "Időszak kezdete",
+                  "Foglalások",
+                  "Meg nem jelent",
+                  "Kulcskiadások",
+                ],
+                trafficRangePeriods.map((period) => [
+                  period.periodStart,
+                  period.bookingCount,
+                  period.noShowCount,
+                  period.keyPickupCount,
+                ]),
+              )
+            }
+            disabled={!trafficRange?.length}
+          >
+            CSV export
+          </button>
         </div>
+        <p className="director-report-help">
+          Add meg a kezdő és záró időpontot. A záró időpont már nem része a
+          vizsgált időszaknak. A grafikonon a napi bontás mellett heti
+          összesítést is választhatsz.
+        </p>
+        <form
+          className="audit-log-filters"
+          onSubmit={(event) => {
+            event.preventDefault();
+            const from = new Date(trafficRangeFilters.fromDateTime);
+            const to = new Date(trafficRangeFilters.toDateTime);
+            if (
+              Number.isNaN(from.getTime()) ||
+              Number.isNaN(to.getTime()) ||
+              from >= to
+            ) {
+              setTrafficRangeError(
+                "Adj meg érvényes időszakot: a kezdő időpont legyen korábbi a záró időpontnál.",
+              );
+              return;
+            }
+            setTrafficRangeLoading(true);
+            setTrafficRangeError("");
+            setTrafficRangePage(1);
+            setAppliedTrafficRangeFilters(trafficRangeFilters);
+          }}
+        >
+          <label>
+            Kezdő időpont
+            <input
+              type="datetime-local"
+              required
+              value={trafficRangeFilters.fromDateTime}
+              onChange={(event) =>
+                setTrafficRangeFilters((filters) => ({
+                  ...filters,
+                  fromDateTime: event.target.value,
+                }))
+              }
+            />
+          </label>
+          <label>
+            Záró időpont
+            <input
+              type="datetime-local"
+              required
+              min={trafficRangeFilters.fromDateTime || undefined}
+              value={trafficRangeFilters.toDateTime}
+              onChange={(event) =>
+                setTrafficRangeFilters((filters) => ({
+                  ...filters,
+                  toDateTime: event.target.value,
+                }))
+              }
+            />
+          </label>
+          <button type="submit" className="admin-button admin-button-primary">
+            Időszak frissítése
+          </button>
+        </form>
+        {trafficRangeError && (
+          <p className="audit-log-error" role="alert">
+            {trafficRangeError}
+          </p>
+        )}
+        <ReportViewToggle
+          view={trafficRangeView}
+          onChange={(view) => {
+            setTrafficRangeView(view);
+            setTrafficRangePage(1);
+          }}
+          label="Időszakos forgalom nézete"
+        />
+        {trafficRangeLoading ? (
+          <p className="admin-empty">Időszakos kimutatás betöltése...</p>
+        ) : !trafficRange ? (
+          <p className="admin-empty">Az időszakos kimutatás nem érhető el.</p>
+        ) : trafficRange.length === 0 ? (
+          <p className="admin-empty">Nincs adat a kiválasztott időszakra.</p>
+        ) : trafficRangeView === "chart" ? (
+          <>
+            <ReportAggregationToggle
+              value={trafficRangeGranularity}
+              onChange={(granularity) => {
+                setTrafficRangeGranularity(granularity);
+                setTrafficRangePage(1);
+              }}
+              label="Időszakos forgalom bontása"
+            />
+            <TrafficChart
+              periods={pagedTrafficRange}
+              label={
+                trafficRangeGranularity === "weekly"
+                  ? "Időszakos forgalom heti összesítése"
+                  : "Időszakos forgalom napi bontása"
+              }
+            />
+          </>
+        ) : (
+          <div className="audit-log-table-wrap" aria-live="polite">
+            <table className="audit-log-table">
+              <thead>
+                <tr>
+                  <th scope="col">Nap / időszak kezdete</th>
+                  <th scope="col">Foglalások</th>
+                  <th scope="col">Meg nem jelent</th>
+                  <th scope="col">Kulcskiadások</th>
+                </tr>
+              </thead>
+              <tbody>
+                {pagedTrafficRange.map((period) => (
+                  <tr key={period.periodStart}>
+                    <td>
+                      {formatReportDate(period.periodStart, {
+                        dateStyle: "medium",
+                        timeStyle: "short",
+                      })}
+                    </td>
+                    <td>{period.bookingCount}</td>
+                    <td>{period.noShowCount}</td>
+                    <td>{period.keyPickupCount}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+        {displayedTrafficRangePeriods.length > REPORT_PAGE_SIZE && (
+          <div className="audit-log-pagination report-pagination">
+            <span className="admin-count">
+              {displayedTrafficRangePeriods.length}{" "}
+              {trafficRangeView === "chart" &&
+              trafficRangeGranularity === "weekly"
+                ? "hét"
+                : "nap"}{" "}
+              · {trafficRangePage} / {trafficRangePageCount}
+            </span>
+            <div>
+              <button
+                type="button"
+                className="admin-button"
+                onClick={() =>
+                  setTrafficRangePage((page) => Math.max(1, page - 1))
+                }
+                disabled={trafficRangePage <= 1}
+              >
+                Előző
+              </button>
+              <button
+                type="button"
+                className="admin-button"
+                onClick={() =>
+                  setTrafficRangePage((page) =>
+                    Math.min(trafficRangePageCount, page + 1),
+                  )
+                }
+                disabled={trafficRangePage >= trafficRangePageCount}
+              >
+                Következő
+              </button>
+            </div>
+          </div>
+        )}
       </section>
 
       <section className="admin-panel director-report">
@@ -630,48 +1277,90 @@ export default function DirectorPage() {
             <p className="admin-eyebrow">STATISZTIKA</p>
             <h2>Teremkihasználtság</h2>
           </div>
+          <button
+            type="button"
+            className="admin-button"
+            onClick={() =>
+              exportCsv(
+                `teremkihasznaltsag-${appliedUtilizationFilters.fromDateTime.replace(/[^0-9]/g, "")}.csv`,
+                [
+                  "Terem",
+                  "Teremazonosító",
+                  "Foglalások",
+                  "Meg nem jelent",
+                  "Foglalt órák",
+                  "Kihasználtság százalék",
+                  "Időszak kezdete",
+                  "Időszak vége",
+                ],
+                visibleRooms.map((room) => [
+                  room.roomName,
+                  room.roomId,
+                  room.bookingCount,
+                  room.noShowCount,
+                  room.bookedHours,
+                  room.utilizationPercent,
+                  utilization.from,
+                  utilization.to,
+                ]),
+              )
+            }
+            disabled={!visibleRooms.length || utilizationLoading}
+          >
+            CSV export
+          </button>
         </div>
+        <p className="director-report-help">
+          Az időszak kezdetét és végét is pontos időponttal adhatod meg. A
+          kihasználtság a megadott időtartamra vonatkozik.
+        </p>
         <form
           className="audit-log-filters"
           onSubmit={(event) => {
             event.preventDefault();
+            const from = new Date(utilizationFilters.fromDateTime);
+            const to = new Date(utilizationFilters.toDateTime);
             if (
-              !utilizationFilters.fromDate ||
-              !utilizationFilters.toDate ||
-              utilizationFilters.toDate < utilizationFilters.fromDate
+              Number.isNaN(from.getTime()) ||
+              Number.isNaN(to.getTime()) ||
+              from >= to
             ) {
               setUtilizationError(
-                "Adj meg érvényes időszakot: a záró dátum nem lehet korábbi a kezdő dátumnál.",
+                "Adj meg érvényes időszakot: a kezdő időpont legyen korábbi a záró időpontnál.",
               );
               return;
             }
             setUtilizationLoading(true);
             setUtilizationError("");
+            setUtilizationPage(1);
             setAppliedUtilizationFilters(utilizationFilters);
           }}
         >
           <label>
-            Kezdő dátum
+            Kezdő időpont
             <input
-              type="date"
-              value={utilizationFilters.fromDate}
+              type="datetime-local"
+              required
+              value={utilizationFilters.fromDateTime}
               onChange={(event) =>
                 setUtilizationFilters((filters) => ({
                   ...filters,
-                  fromDate: event.target.value,
+                  fromDateTime: event.target.value,
                 }))
               }
             />
           </label>
           <label>
-            Záró dátum
+            Záró időpont
             <input
-              type="date"
-              value={utilizationFilters.toDate}
+              type="datetime-local"
+              required
+              min={utilizationFilters.fromDateTime || undefined}
+              value={utilizationFilters.toDateTime}
               onChange={(event) =>
                 setUtilizationFilters((filters) => ({
                   ...filters,
-                  toDate: event.target.value,
+                  toDateTime: event.target.value,
                 }))
               }
             />
@@ -685,7 +1374,10 @@ export default function DirectorPage() {
               type="search"
               placeholder="Terem neve vagy azonosítója"
               value={utilizationSearch}
-              onChange={(event) => setUtilizationSearch(event.target.value)}
+              onChange={(event) => {
+                setUtilizationSearch(event.target.value);
+                setUtilizationPage(1);
+              }}
             />
           </label>
         </form>
@@ -694,13 +1386,20 @@ export default function DirectorPage() {
             {utilizationError}
           </p>
         )}
-        <div className="audit-log-table-wrap" aria-live="polite">
-          {utilizationLoading ? (
-            <p className="admin-empty">Statisztika betöltése...</p>
-          ) : visibleRooms.length === 0 ? (
-            <p className="admin-empty">Nincs megjeleníthető terem.</p>
-          ) : (
-            <table className="audit-log-table">
+        <ReportViewToggle
+          view={utilizationView}
+          onChange={setUtilizationView}
+          label="Teremkihasználtság nézete"
+        />
+        {utilizationLoading ? (
+          <p className="admin-empty">Statisztika betöltése...</p>
+        ) : visibleRooms.length === 0 ? (
+          <p className="admin-empty">Nincs megjeleníthető terem.</p>
+        ) : utilizationView === "chart" ? (
+          <UtilizationChart rooms={pagedUtilizationRooms} />
+        ) : (
+          <div className="audit-log-table-wrap" aria-live="polite">
+            <table className="audit-log-table utilization-table">
               <thead>
                 <tr>
                   <th scope="col">Terem</th>
@@ -711,28 +1410,88 @@ export default function DirectorPage() {
                 </tr>
               </thead>
               <tbody>
-                {visibleRooms.map((room) => (
+                {pagedUtilizationRooms.map((room) => (
                   <tr key={room.roomId}>
                     <td>
-                      {room.roomName}
-                      <small className="audit-log-secondary">
-                        {room.roomId}
-                      </small>
+                      <strong className="utilization-room-name">
+                        {room.roomName}
+                      </strong>
+                      {room.roomId !== room.roomName && (
+                        <small className="audit-log-secondary">
+                          {room.roomId}
+                        </small>
+                      )}
                     </td>
                     <td>{room.bookingCount}</td>
                     <td>{room.noShowCount}</td>
                     <td>{room.bookedHours} óra</td>
-                    <td>{room.utilizationPercent}%</td>
+                    <td>
+                      <strong>{room.utilizationPercent}%</strong>
+                      <div
+                        className="utilization-progress"
+                        role="img"
+                        aria-label={`${room.utilizationPercent}% kihasználtság`}
+                      >
+                        <span
+                          style={{
+                            width: `${Math.min(100, Math.max(0, room.utilizationPercent))}%`,
+                          }}
+                        />
+                      </div>
+                    </td>
                   </tr>
                 ))}
               </tbody>
             </table>
-          )}
-        </div>
+          </div>
+        )}
+        {visibleRooms.length > REPORT_PAGE_SIZE && (
+          <div className="audit-log-pagination report-pagination">
+            <span className="admin-count">
+              {visibleRooms.length} terem · {utilizationPage} /{" "}
+              {utilizationPageCount}
+            </span>
+            <div>
+              <button
+                type="button"
+                className="admin-button"
+                onClick={() =>
+                  setUtilizationPage((page) => Math.max(1, page - 1))
+                }
+                disabled={utilizationPage <= 1}
+              >
+                Előző
+              </button>
+              <button
+                type="button"
+                className="admin-button"
+                onClick={() =>
+                  setUtilizationPage((page) =>
+                    Math.min(utilizationPageCount, page + 1),
+                  )
+                }
+                disabled={utilizationPage >= utilizationPageCount}
+              >
+                Következő
+              </button>
+            </div>
+          </div>
+        )}
         {utilization && (
-          <p className="admin-count">
-            A kihasználtság napi {utilization.openingHoursPerDay} nyitvatartási
-            órához viszonyít. A meg nem jelent foglalások nem számítanak bele.
+          <p className="admin-count utilization-summary">
+            Időszak:{" "}
+            {formatReportDate(utilization.from, {
+              dateStyle: "medium",
+              timeStyle: "short",
+            })}{" "}
+            –{" "}
+            {formatReportDate(utilization.to, {
+              dateStyle: "medium",
+              timeStyle: "short",
+            })}
+            . A kihasználtság napi {utilization.openingHoursPerDay}{" "}
+            nyitvatartási órához viszonyít; a meg nem jelent foglalások nem
+            számítanak bele.
           </p>
         )}
       </section>
@@ -743,23 +1502,67 @@ export default function DirectorPage() {
             <p className="admin-eyebrow">BIZTONSÁG ÉS MEGFELELŐSÉG</p>
             <h2>Auditnapló</h2>
           </div>
-          <button
-            type="button"
-            className="admin-button"
-            onClick={() => {
-              setAuditLoading(true);
-              setAuditError("");
-              setAuditRefreshCount((count) => count + 1);
-            }}
-            disabled={auditLoading}
-          >
-            {auditLoading ? "Betöltés..." : "Napló frissítése"}
-          </button>
+          <div className="director-report-pickers">
+            <button
+              type="button"
+              className="admin-button"
+              onClick={() =>
+                exportCsv(
+                  `auditnaplo-oldal-${auditLog.page}.csv`,
+                  AUDIT_CSV_HEADERS,
+                  auditLog.items.map(toAuditCsvRow),
+                )
+              }
+              disabled={
+                auditLoading || auditExportLoading || !auditLog.items.length
+              }
+            >
+              Aktuális oldal CSV
+            </button>
+            <button
+              type="button"
+              className="admin-button"
+              onClick={exportFullAuditLog}
+              disabled={
+                auditLoading || auditExportLoading || !auditLog.totalCount
+              }
+            >
+              {auditExportLoading ? "Exportálás..." : "Teljes napló CSV"}
+            </button>
+            <button
+              type="button"
+              className="admin-button"
+              onClick={() => {
+                setAuditLoading(true);
+                setAuditError("");
+                setAuditRefreshCount((count) => count + 1);
+              }}
+              disabled={auditLoading || auditExportLoading}
+            >
+              {auditLoading ? "Betöltés..." : "Napló frissítése"}
+            </button>
+          </div>
         </div>
         <form
           className="audit-log-filters"
           onSubmit={(event) => {
             event.preventDefault();
+            const from = auditFilters.fromDateTime
+              ? new Date(auditFilters.fromDateTime)
+              : null;
+            const to = auditFilters.toDateTime
+              ? new Date(auditFilters.toDateTime)
+              : null;
+            if (
+              (from && Number.isNaN(from.getTime())) ||
+              (to && Number.isNaN(to.getTime())) ||
+              (from && to && from >= to)
+            ) {
+              setAuditError(
+                "A kezdő időpontnak korábbinak kell lennie a záró időpontnál.",
+              );
+              return;
+            }
             setAuditLoading(true);
             setAuditError("");
             setAuditPage(1);
@@ -768,27 +1571,28 @@ export default function DirectorPage() {
           }}
         >
           <label>
-            Kezdő dátum
+            Kezdő időpont
             <input
-              type="date"
-              value={auditFilters.fromDate}
+              type="datetime-local"
+              value={auditFilters.fromDateTime}
               onChange={(event) =>
                 setAuditFilters((filters) => ({
                   ...filters,
-                  fromDate: event.target.value,
+                  fromDateTime: event.target.value,
                 }))
               }
             />
           </label>
           <label>
-            Záró dátum
+            Záró időpont
             <input
-              type="date"
-              value={auditFilters.toDate}
+              type="datetime-local"
+              min={auditFilters.fromDateTime || undefined}
+              value={auditFilters.toDateTime}
               onChange={(event) =>
                 setAuditFilters((filters) => ({
                   ...filters,
-                  toDate: event.target.value,
+                  toDateTime: event.target.value,
                 }))
               }
             />
@@ -857,9 +1661,24 @@ export default function DirectorPage() {
           </button>
         </form>
 
+        <p className="director-report-help">
+          Az időpontok helyi idő szerint értendők; a záró időpontot már nem
+          tartalmazza a szűrés. A teljes napló exportja az alkalmazott szűrők
+          minden találatát tartalmazza, nem csak az aktuális oldalt.
+        </p>
         {auditError && (
           <p className="audit-log-error" role="alert">
             {auditError}
+          </p>
+        )}
+        {auditExportError && (
+          <p className="audit-log-error" role="alert">
+            {auditExportError}
+          </p>
+        )}
+        {auditExportLoading && auditExportProgress && (
+          <p className="admin-count" role="status">
+            {auditExportProgress}
           </p>
         )}
 
