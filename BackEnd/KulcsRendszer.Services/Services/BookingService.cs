@@ -156,9 +156,25 @@ namespace KulcsRendszer.Services.Services {
                     "Booking not found for this user.");
             }
 
+            var bookingUser = await _context.Users.FirstOrDefaultAsync(
+                user => user.Id == booking.UserId,
+                cancellationToken);
+
+            if (bookingUser == null) {
+                throw new UserNotFoundException(
+                    "User not found with this Id");
+            }
+
             if (booking.KeyMovements != null && booking.KeyMovements.Any()) {
                 _context.KeyMovements.RemoveRange(booking.KeyMovements);
             }
+
+            UserNotificationHelper.Add(
+                bookingUser,
+                $"A foglalásod törlésre került: {booking.RoomId}, " +
+                $"{booking.StartTime:yyyy.MM.dd HH:mm}-{booking.EndTime:HH:mm}. " +
+                "Ha ezt nem te kezdeményezted, érdeklődj az adminisztrátornál; " +
+                "a törlés oka lehet ütközés vagy az időpontra kiírt karbantartás.");
 
             _context.Bookings.Remove(booking);
             await _context.SaveChangesAsync(cancellationToken);

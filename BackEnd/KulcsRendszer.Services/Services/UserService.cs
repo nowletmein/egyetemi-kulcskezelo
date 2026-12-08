@@ -314,17 +314,7 @@ namespace KulcsRendszer.Services.Services {
                 throw new UserNotFoundException("User not found with this Id: " + userId);
             }
 
-            user.Notifications.Add(new NotificationItem {
-                Message = message,
-                CreatedAt = DateTime.UtcNow
-            });
-
-            if (user.Notifications.Count > 30) {
-                var oldest = user.Notifications
-                    .OrderBy(n => n.CreatedAt)
-                    .First();
-                user.Notifications.Remove(oldest);
-            }
+            UserNotificationHelper.Add(user, message);
 
             await _context.SaveChangesAsync();
             return true;

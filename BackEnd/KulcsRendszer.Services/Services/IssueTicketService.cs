@@ -143,11 +143,36 @@ namespace KulcsRendszer.Services.Services {
                     "Issue ticket not found with this Id");
             }
 
+            if (ticket.Status != status) {
+                var reporter = await _context.Users.FirstOrDefaultAsync(
+                    user => user.Id == ticket.ReporterId,
+                    cancellationToken);
+
+                if (reporter == null) {
+                    throw new UserNotFoundException(
+                        "User not found with this Id");
+                }
+
+                UserNotificationHelper.Add(
+                    reporter,
+                    $"A(z) #{ticket.Id} hibajegyed státusza megváltozott: " +
+                    $"{GetStatusLabel(ticket.Status)} -> {GetStatusLabel(status)}. " +
+                    $"Érintett terem: {ticket.RoomId}.");
+            }
+
             ticket.Status = status;
             await _context.SaveChangesAsync(cancellationToken);
 
             return ToDto(ticket);
         }
+
+        private static string GetStatusLabel(string status) => status switch {
+            IssueTicketStatuses.Open => "Nyitott",
+            IssueTicketStatuses.InProgress => "Folyamatban",
+            IssueTicketStatuses.Resolved => "Megoldva",
+            IssueTicketStatuses.Closed => "Lezárva",
+            _ => status
+        };
 
         private static IssueTicketDto ToDto(IssueTicket ticket) => new IssueTicketDto {
             Id = ticket.Id,
