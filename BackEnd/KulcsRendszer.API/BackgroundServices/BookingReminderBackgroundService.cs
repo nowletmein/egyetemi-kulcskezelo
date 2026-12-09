@@ -21,15 +21,15 @@ namespace KulcsRendszer.API.BackgroundServices {
                     var reminderService = scope.ServiceProvider
                         .GetRequiredService<IBookingReminderService>();
 
+                    var now = DateTime.Now;
                     var count = await reminderService.SendDueRemindersAsync(
-                        DateTime.Now,
+                        now,
                         stoppingToken);
 
-                    if (count > 0) {
-                        _logger.LogInformation(
-                            "{Count} booking reminder(s) sent.",
-                            count);
-                    }
+                    _logger.LogInformation(
+                        "Reminder tick at {Now}: {Count} sent.",
+                        now,
+                        count);
                 }
                 catch (Exception ex) when (ex is not OperationCanceledException) {
                     _logger.LogError(ex, "Booking reminder check failed.");

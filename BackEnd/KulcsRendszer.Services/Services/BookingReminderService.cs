@@ -15,21 +15,25 @@ namespace KulcsRendszer.Services.Services {
 
     public class BookingReminderService : IBookingReminderService {
         private readonly KulcsRendszerDbContext _context;
+        private readonly IEmailService _emailService;
 
-        public BookingReminderService(KulcsRendszerDbContext context) {
+        public BookingReminderService(
+            KulcsRendszerDbContext context,
+            IEmailService emailService) {
             _context = context;
+            _emailService = emailService;
         }
 
         public async Task<int> SendDueRemindersAsync(
             DateTime now,
             CancellationToken cancellationToken) {
-            var reminderWindowStart = now.AddMinutes(14);
             var reminderDeadline = now.AddMinutes(15);
             var bookings = await _context.Bookings
                 .Include(booking => booking.User)
+                    .ThenInclude(user => user.Notifications)
                 .Where(booking =>
                     booking.Status == BookingStatuses.Active &&
-                    booking.StartTime > reminderWindowStart &&
+                    booking.StartTime > now &&
                     booking.StartTime <= reminderDeadline &&
                     !booking.KeyMovements.Any())
                 .OrderBy(booking => booking.StartTime)
@@ -38,17 +42,29 @@ namespace KulcsRendszer.Services.Services {
             var remindersSent = 0;
             foreach (var booking in bookings) {
                 var reminderKey = $"A foglalásod (#{booking.Id}) 15 perc múlva kezdődik:";
-                if (booking.User.Notifications.Any(notification =>
-                    notification.Message.StartsWith(
+                var alreadySent = booking.User?.Notifications.Any(
+                    notification => notification.Message.StartsWith(
                         reminderKey,
-                        StringComparison.Ordinal))) {
+                        StringComparison.Ordinal)) ?? false;
+
+                if (alreadySent) {
                     continue;
                 }
 
+                var message = $"{reminderKey} {booking.RoomId}, " +
+                    $"{booking.StartTime:yyyy.MM.dd HH:mm}. Ideje elindulni a kulcsért.";
+
                 UserNotificationHelper.Add(
                     booking.User,
-                    $"{reminderKey} {booking.RoomId}, " +
-                    $"{booking.StartTime:yyyy.MM.dd HH:mm}. Ideje elindulni a kulcsért.");
+                    message);
+
+                await _emailService.SendAsync(
+                    booking.User.Email,
+                    booking.User.Name,
+                    $"Foglalás emlékeztető (#{booking.Id})",
+                    message,
+                    cancellationToken);
+
                 remindersSent++;
             }
 

@@ -15,6 +15,8 @@ services:
     build:
       context: ./BackEnd
       dockerfile: Dockerfile
+    env_file:
+      - .env
     ports:
       - "5000:8080"
     environment:
@@ -27,14 +29,20 @@ services:
       - SeedData__IgazgatoPassword=${SEEDIGAZGATOPASSWORD}
       - SeedData__OktatoEmail=${SEEDOKTATOEMAIL}
       - SeedData__OktatoPassword=${SEEDOKTATOPASSWORD}
+      - SmtpSettings__Host=${SMTP_HOST}
+      - SmtpSettings__Port=${SMTP_PORT}
+      - SmtpSettings__SenderEmail=${SMTP_SENDER_EMAIL}
+      - SmtpSettings__SenderName=${SMTP_SENDER_NAME}
+      - SmtpSettings__Username=${SMTP_USERNAME}
+      - SmtpSettings__Password=${SMTP_PASSWORD}
       - ConnectionStrings__DefaultConnection=Server=database,1433;Database=KulcsRendszerDb;User Id=sa;Password=${MSSQL_SA_PASSWORD};TrustServerCertificate=True;
       - NoShow__GracePeriodMinutes=15
       - TZ=Europe/Budapest
     volumes:
       - audit_log_data:/app/App_Data
-
     depends_on:
       - database
+      - mailpit
 
   frontend:
     build:
@@ -44,6 +52,13 @@ services:
       - "3000:80"
     depends_on:
       - backend
+
+  mailpit:
+    image: axllent/mailpit
+    container_name: kulcs_rendszer_mailpit
+    ports:
+      - "8025:8025"
+      - "1025:1025"
 
 volumes:
   mssql_data:

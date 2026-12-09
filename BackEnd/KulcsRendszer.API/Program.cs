@@ -17,7 +17,7 @@ namespace KulcsRendszer.API {
             var builder = WebApplication.CreateBuilder(args);
             builder.Services.AddCors(options => {
                 options.AddPolicy("ReactPolicy", policy => {
-                    policy.WithOrigins("http://localhost:3000") // React app origin
+                    policy.WithOrigins("http://localhost:3000")
                           .AllowAnyHeader()
                           .AllowAnyMethod();
                 });
@@ -44,7 +44,6 @@ namespace KulcsRendszer.API {
                 };
             });
 
-            //swagger gen
             builder.Services.AddControllers();
             builder.Services.AddSingleton<AuditLogService>();
             builder.Services.AddSingleton<IAuditLogService>(serviceProvider =>
@@ -74,7 +73,6 @@ namespace KulcsRendszer.API {
                 });
             });
 
-            //controllers
             builder.Services.AddScoped<IUserService, UserService>();
             builder.Services.AddScoped<IRoomService, RoomService>();
             builder.Services.AddScoped<IBookingService, BookingService>();
@@ -89,9 +87,8 @@ namespace KulcsRendszer.API {
             builder.Services.AddHostedService<NoShowBackgroundService>();
             builder.Services.AddHostedService<BookingReminderBackgroundService>();
             builder.Services.AddHostedService<UnreturnedKeyMonitor>();
-            //database service
-            //builder.Services.AddDbContext<KulcsRendszerDbContext>(options =>
-            //options.UseSqlServer(@"Server=(localdb)\mssqllocaldb;Database=KulcsRendszerDB;Trusted_Connection=True;TrustServerCertificate=true"));
+            builder.Services.Configure<SmtpSettings>(builder.Configuration.GetSection("SmtpSettings"));
+            builder.Services.AddScoped<IEmailService, SmtpEmailService>();
 
             builder.Services.AddDbContext<KulcsRendszerDbContext>(options =>
                 options.UseSqlServer(builder.Configuration.GetConnectionString("DefaultConnection") ?? "Server=database,1433;Database=KulcsRendszerDb;User Id=sa;Password=YourPassword123!;TrustServerCertificate=true",
@@ -100,7 +97,6 @@ namespace KulcsRendszer.API {
                     maxRetryDelay: TimeSpan.FromSeconds(5),
                     errorNumbersToAdd: null)));
 
-            //healthchek for database
             builder.Services.AddHealthChecks()
             .AddDbContextCheck<KulcsRendszerDbContext>();
 
@@ -110,9 +106,6 @@ namespace KulcsRendszer.API {
             });
             var app = builder.Build();
 
-
-            // After app building:
-            // Enable middleware to serve generated Swagger as a JSON endpoint and the Swagger UI
             if (app.Environment.IsDevelopment()) {
                 app.UseSwagger();
                 app.UseSwaggerUI();
@@ -130,27 +123,31 @@ namespace KulcsRendszer.API {
             app.MapHealthChecks("/api/health");
             app.MapGet("/", () => "A váz sikeresen elindult!");
 
-            using (var scope = app.Services.CreateScope()) {
+            const int maxMigrationAttempts = 5;
+            var migrationSucceeded = false;
+
+            for (var attempt = 1; attempt <= maxMigrationAttempts; attempt++) {
                 try {
+                    using var scope = app.Services.CreateScope();
                     var dbContext = scope.ServiceProvider.GetRequiredService<KulcsRendszerDbContext>();
-                    dbContext.Database.Migrate();
-
-
+                    await dbContext.Database.MigrateAsync();
+                    migrationSucceeded = true;
+                    break;
                 }
                 catch (Exception ex) {
-                    Console.WriteLine($"Adatbázis migrácó hiba: {ex.Message}");
-                }
-            }
-            using (var scope = app.Services.CreateScope()) {
-                try {
-                    if (app.Environment.IsDevelopment()) {
-                        await DbInitializer.SeedAsync(scope.ServiceProvider, builder.Configuration);
+                    Console.WriteLine($"Adatbázis migráció hiba ({attempt}/{maxMigrationAttempts}): {ex.Message}");
+                    if (attempt == maxMigrationAttempts) {
+                        throw;
                     }
-                }
-                catch (Exception ex) {
-                    Console.WriteLine($"Adatbázis migrácó hiba: {ex.Message}");
+                    await Task.Delay(TimeSpan.FromSeconds(5));
                 }
             }
+
+            if (migrationSucceeded && app.Environment.IsDevelopment()) {
+                using var scope = app.Services.CreateScope();
+                await DbInitializer.SeedAsync(scope.ServiceProvider, builder.Configuration);
+            }
+
             app.Run();
         }
     }
