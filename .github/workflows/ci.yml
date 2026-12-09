@@ -22,7 +22,6 @@ jobs:
           cache-dependency-path: |
             package-lock.json
             FrontEnd/kulcs-rendszer-frontend/package-lock.json
-
       - name: Setup .NET
         uses: actions/setup-dotnet@v4
         with:
@@ -37,8 +36,29 @@ jobs:
       - name: Run style checks
         run: npm run check:all
 
+      - name: Create .env for Docker stack
+        run: |
+          cat << 'EOF' > .env
+          MSSQL_SA_PASSWORD=${{ secrets.MSSQL_SA_PASSWORD || 'YourStrong!Passw0rd123' }}
+          SEEDADMINEMAIL=${{ secrets.SEEDADMINEMAIL || 'admin@kulcsrendszer.local' }}
+          SEEDADMINPASSWORD=${{ secrets.SEEDADMINPASSWORD || 'Admin123!' }}
+          SEEDPORTASEMAIL=${{ secrets.SEEDPORTASEMAIL || 'portas@kulcsrendszer.local' }}
+          SEEDPORTASPASSWORD=${{ secrets.SEEDPORTASPASSWORD || 'Portas123!' }}
+          SEEDIGAZGATOEMAIL=${{ secrets.SEEDIGAZGATOEMAIL || 'igazgato@kulcsrendszer.local' }}
+          SEEDIGAZGATOPASSWORD=${{ secrets.SEEDIGAZGATOPASSWORD || 'Igazgato123!' }}
+          SEEDOKTATOEMAIL=${{ secrets.SEEDOKTATOEMAIL || 'oktato@kulcsrendszer.local' }}
+          SEEDOKTATOPASSWORD=${{ secrets.SEEDOKTATOPASSWORD || 'Oktato123!' }}
+          SMTP_HOST=mailpit
+          SMTP_PORT=1025
+          SMTP_SENDER_EMAIL=noreply@kulcsrendszer.local
+          SMTP_SENDER_NAME=Kulcs Rendszer
+          SMTP_USERNAME=
+          SMTP_PASSWORD=
+          EOF
+
       - name: Build and start Docker stack
         run: docker compose up --build -d
+
       - name: Test
         working-directory: ./BackEnd
         run: dotnet test --verbosity normal /p:TreatWarningsAsErrors=false
